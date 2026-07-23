@@ -9,7 +9,7 @@ import { restrictOwnerReadWrite } from "../src/lib/api/file-permissions";
 import type { FetchLike } from "../src/lib/api/http";
 import { redactSecrets } from "../src/lib/api/redaction";
 import { findRealDebugPostTextViolation } from "../src/lib/api/real-post-text-policy";
-import { resolveAccountCredentials, type SecretsFile } from "../src/lib/api/secrets";
+import { resolveAccountCredentials, resolvePublicXCredentials, type SecretsFile } from "../src/lib/api/secrets";
 import { applyXOAuthTokenResult } from "../src/lib/api/x-token-store";
 import { TwitterApiIoPublicXAdapter } from "../src/lib/providers/twitterapi-io";
 import { buildXOAuthAuthorizeUrl } from "../src/lib/providers/x-oauth-auth";
@@ -200,6 +200,11 @@ describe("api offline contract", () => {
       twitterApiIoApiKey: "global-twitter-key",
       xOfficialAccessToken: "x-account-token"
     });
+    await expect(resolvePublicXCredentials({
+      accountKey: "zh-tech",
+      secretsPath,
+      env: { X_DEBUG_ACCESS_TOKEN: "must-not-be-resolved" }
+    })).resolves.toEqual({ accountKey: "zh-tech", twitterApiIoApiKey: "global-twitter-key" });
 
     await expectApiError(
       resolveAccountCredentials({ accountKey: "missing", secretsPath, env: {} }),

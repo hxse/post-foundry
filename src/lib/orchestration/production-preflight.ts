@@ -9,7 +9,6 @@ import type { CodexCliRuntimeCheck } from "../providers/codex-draft-generator";
 export type ProductionLocalPreflightInput = {
   registry: AccountRegistry;
   accountKey: string;
-  mode?: "production" | "draft_preview";
   accountCredentials: AccountCredentials;
   checkCodexRuntime: () => Promise<CodexCliRuntimeCheck> | CodexCliRuntimeCheck;
   loadPrompt: () => Promise<EditorialPrompt> | EditorialPrompt;
@@ -43,8 +42,15 @@ type PreflightFailure = {
 };
 
 export async function runProductionLocalPreflight(input: ProductionLocalPreflightInput): Promise<ProductionLocalPreflightResult> {
+  return runLocalEditorialPreflight(input, true);
+}
+
+export async function runResearchPreviewLocalPreflight(input: ProductionLocalPreflightInput): Promise<ProductionLocalPreflightResult> {
+  return runLocalEditorialPreflight(input, false);
+}
+
+async function runLocalEditorialPreflight(input: ProductionLocalPreflightInput, requirePublishing: boolean): Promise<ProductionLocalPreflightResult> {
   reportProgress(input.onProgress, "production_preflight.start", { account: input.accountKey });
-  const mode = input.mode ?? "production";
   let account: ReturnType<typeof resolveAccountRef>["account"];
   try {
     reportProgress(input.onProgress, "production_preflight.resolve_account.start", { account: input.accountKey });
@@ -80,7 +86,7 @@ export async function runProductionLocalPreflight(input: ProductionLocalPrefligh
     kind: "missing_credentials",
     detail: "TwitterAPI.io API key is required for source collection"
   });
-  if (mode === "production") {
+  if (requirePublishing) {
     addCheck(checks, failures, {
       key: "real_posting_enabled",
       passed: account.posting.real_posting_enabled,

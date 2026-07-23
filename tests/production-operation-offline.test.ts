@@ -6,9 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import accountsExample from "./fixtures/accounts";
 import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
-import { parseAccountRegistryConfig, resolveAccountRef, type AccountConfig, type AccountRegistry } from "../src/lib/accounts/registry";
+import { createAccountConfigSnapshot, parseAccountRegistryConfig, resolveAccountRef, type AccountConfig, type AccountRegistry } from "../src/lib/accounts/registry";
 import { loadRecentPublishedPosts } from "../src/lib/context/recent-published-posts";
 import { createProductionOperationExecutor } from "../src/lib/orchestration/production-operation-executor";
+import { buildResearchPreviewReport, runResearchDraftCore } from "../src/lib/orchestration/research-draft-core";
 import { runOnlineOperationOnce } from "../src/lib/orchestration/online-runner";
 import type { ProductionDraftGenerationInput, ProductionDraftGenerator } from "../src/lib/llm/production-draft-generator";
 import type { PublicXDataProvider, PublicXPostSnapshot, PublicXSearchInput } from "../src/lib/providers/public-x";
@@ -146,8 +147,7 @@ describe("production v0 operation loop", () => {
   });
 
 
-  it("previews a generated post without calling X posting, Telegram, or readback providers", async () => {
-    const dir = await tempDir();
+  it("builds a report through the shared research core without policy or publishing actions", async () => {
     const db = openMigratedTestDb();
     try {
       const repo = new RuntimeRepository(db);
@@ -156,61 +156,63 @@ describe("production v0 operation loop", () => {
       const publicX = fakePublicXProvider();
       const draftOutput = naturalDraftOutput("draft-prod-preview-1");
       const draftGenerator = fakeDraftGenerator(draftOutput);
-      const autoPoster = fakeAutoPoster();
-      const notifier = fakeNotifier();
-
-      const result = await runOnlineOperationOnce({
-        accountKey: "zh-tech",
-        lockDir: dir,
-        traceId: "trace-prod-v0-preview-1",
-        now: fixedNow(now),
-        enableHeartbeat: false,
-        operation: createProductionOperationExecutor({
-          mode: "preview",
-          repo,
-          registry,
-          accountKey: "zh-tech",
-          publicXProvider: publicX,
-          draftGenerator,
-          autoPoster,
-          notificationSender: notifier,
-          loadPrompt: () => initialPrompt("zh-tech"),
-          maxQueries: 1,
-          perQueryLimit: 2
-        })
+      repo.upsertAccount(account, now);
+      const configSnapshot = createAccountConfigSnapshot({ registry, ref: { accountKey: "zh-tech" }, capturedAt: now });
+      const result = await runResearchDraftCore({
+        account,
+        configSnapshot,
+        configSnapshotId: repo.saveConfigSnapshot(configSnapshot),
+        editorialPrompt: initialPrompt("zh-tech"),
+        publicXProvider: publicX,
+        draftGenerator,
+        repo,
+        recentPublishedPosts: [],
+        limits: { maxQueries: 1, perQueryLimit: 2 },
+        traceId: "trace-research-preview-1",
+        generatedAt: now
       });
-
-      expect(result).toMatchObject({
-        outcome: "completed",
-        finalAction: "draft_preview_noop",
-        summary: {
-          policy_outcome: "publish",
-          final_action_kind: "draft_preview",
-          preview_candidate_id: "draft-prod-preview-1",
-          preview_post_text: draftOutput.post_text,
-          preview_policy_outcome: "publish"
+      const report = buildResearchPreviewReport({
+        accountKey: "zh-tech",
+        promptSha256: initialPrompt("zh-tech").promptSha256,
+        generatedAt: now,
+        result
+      });
+      expect(report).toMatchObject({
+        kind: "research_preview_v1",
+        accountKey: "zh-tech",
+        guarantees: {
+          postingCapability: "absent",
+          productionStateMutated: false,
+          persistentCodexSession: false
         }
       });
+      expect(report.contentGate).toEqual({ status: "ready", reasons: [] });
+      expect(report.draft?.postText).toBe(draftOutput.post_text);
+      expect(report.usage.publicXRequestUnits).toBe(1);
+      for (const contentGate of [
+        { status: "empty", stage: "source", reasons: ["no_source_materials"] },
+        { status: "blocked", stage: "topic", reasons: ["no_eligible_topic"] },
+        { status: "blocked", stage: "draft", reasons: ["formatted_post_text"] }
+      ] as const) {
+        const gatedReport = buildResearchPreviewReport({
+          accountKey: "zh-tech",
+          promptSha256: initialPrompt("zh-tech").promptSha256,
+          generatedAt: now,
+          result: { ...result, contentGate: { ...contentGate, reasons: [...contentGate.reasons] } }
+        });
+        expect(gatedReport.contentGate).toEqual({ status: contentGate.status, reasons: [...contentGate.reasons] });
+      }
+      expect(JSON.stringify(report)).not.toContain(promptText);
+      expect(JSON.stringify(report)).not.toContain("rawBody");
       expect(publicX.calls).toEqual([{ query: "AI", limit: 2 }]);
       expect(publicX.lookups).toHaveLength(0);
-      expect(autoPoster.posts).toHaveLength(0);
-      expect(notifier.messages).toHaveLength(0);
-      expect(repo.listAiActionsForAccount(account.account_uuid)).toMatchObject([
-        {
-          action_type: "draft_preview_noop",
-          status: "skipped"
-        }
-      ]);
-      expect(repo.listApiCallAuditForAccount(account.account_uuid).map((audit) => [audit.provider, audit.operation, audit.status].join(":"))).toEqual(
-        expect.arrayContaining(["twitterapi.io:public_x_search:succeeded", "codex:llm_draft_generation:succeeded"])
-      );
-      expect(repo.listApiCallAuditForAccount(account.account_uuid).map((audit) => audit.operation)).not.toContain("public_x_post_readback");
-      expect(repo.listAuditEventsForAccount(account.account_uuid).map((event) => event.event_type)).toEqual(
-        expect.arrayContaining(["autonomous_publishing_decided", "debug_draft_preview_created"])
+      expect(repo.listAiDecisionsForAccount(account.account_uuid)).toHaveLength(0);
+      expect(repo.listAiActionsForAccount(account.account_uuid)).toHaveLength(0);
+      expect(repo.listApiCallAuditForAccount(account.account_uuid).map((audit) => audit.operation)).toEqual(
+        expect.arrayContaining(["public_x_search", "llm_draft_generation"])
       );
     } finally {
       db.close();
-      await rm(dir, { recursive: true, force: true });
     }
   });
 

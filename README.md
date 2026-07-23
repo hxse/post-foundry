@@ -70,7 +70,7 @@ Each account must reference one Markdown editorial prompt through `initial_promp
 
 Draft context contains only that editorial prompt, the selected topic, current evidence, deterministic guardrails, and minimal recently published posts for duplicate avoidance. Ledger metrics, policy outcomes, and historical run-derived guidance are never converted into drafting context.
 
-Use `just debug-online-post-preview --account zh-tech` when you want to inspect draft quality with real TwitterAPI.io source collection and real Codex drafting, but without any X post or Telegram notification. The command shares the same account lock and stateless draft path as production, writes the local audit ledger, and prints the candidate text between `post_text_begin` and `post_text_end`.
+Use `just debug-online-research-preview --account zh-tech` to inspect one real TwitterAPI.io research and Codex drafting result. It reuses production's research/draft/content-gate core, then stops before publishing policy. The process uses an in-memory database and has no production lock, persistent Codex session, X writer, Telegram sender, or production DB argument. Its only stdout value is a `research_preview_v1` JSON report; progress and errors go to stderr.
 
 Do not add OpenAI API keys to PostFoundry secrets for drafting. Codex CLI login is the supported runtime path.
 
@@ -80,7 +80,7 @@ Production has three runner outcomes: a successful publish is `completed`, an ed
 
 Account profiles keep only `posting.daily_max`, `posting.cooldown_minutes`, and `posting.real_posting_enabled`. Telegram is optional under `notifications.telegram`; missing credentials, a disabled notifier, rate limits, or send failures never change the content outcome. A draft containing exactly one non-short URL already present in the current source materials is skipped and may emit one deduplicated, daily-limited manual-post candidate notification. Other normal skips do not notify.
 
-`just debug-online-post-preview --account ...` is the operator-controlled way to inspect one real research/draft result without posting. Default tests remain fully offline and use fake providers.
+`just debug-online-research-preview --account ...` is manual-only and may consume TwitterAPI.io and Codex quota. It accepts only account, secrets-file, and source-limit arguments. Default tests remain fully offline and use fake providers; the command never edits the prompt or transitions into production.
 
 ## Safety Boundary
 

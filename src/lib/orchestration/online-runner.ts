@@ -12,7 +12,7 @@ export const defaultOnlineLoopJitterSeconds = 0;
 export const defaultOnlineOperationLockTtlSeconds = 2 * 60 * 60;
 export const defaultOnlineOperationLockPollIntervalMs = 1_000;
 
-export type OnlineOperationEntrypoint = "prod-online-run-once" | "prod-online-run-loop" | "debug-online-post-preview";
+export type OnlineOperationEntrypoint = "prod-online-run-once" | "prod-online-run-loop";
 export type OnlineOperationOutcome = "completed" | "skipped" | "failed";
 
 export type OnlineOperationContext = {
@@ -119,7 +119,7 @@ const isoDateTimeSchema = z.string().datetime();
 const positiveIntegerSchema = z.number().int().positive();
 const nonNegativeIntegerSchema = z.number().int().nonnegative();
 const outcomeSchema = z.enum(["completed", "skipped", "failed"]);
-const entrypointSchema = z.enum(["prod-online-run-once", "prod-online-run-loop", "debug-online-post-preview"]);
+const entrypointSchema = z.enum(["prod-online-run-once", "prod-online-run-loop"]);
 const lockSnapshotSchema = z
   .object({
     kind: z.literal("post_foundry_online_operation_lock_v1"),

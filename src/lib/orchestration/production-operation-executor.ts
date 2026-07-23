@@ -1,44 +1,29 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { createAccountConfigSnapshot, resolveAccountRef, type AccountConfig, type AccountConfigSnapshot, type AccountRegistry } from "../accounts/registry";
+import { createAccountConfigSnapshot, resolveAccountRef, type AccountConfig, type AccountRegistry } from "../accounts/registry";
 import type { EditorialPrompt } from "../accounts/account-prompt";
 import { ApiError } from "../api/errors";
 import { loadRecentPublishedPosts } from "../context/recent-published-posts";
-import { derivePublicXSearchQueriesFromPrompt } from "../context/source-queries";
-import { collectAccountPublicXSourceBatch, type PublicXSourceCollectionResult } from "../context/source-collection";
-import {
-  buildSourceContext,
-  createDraftInputPackageFromSourceContext,
-  recordSourceContextIngestion,
-  type SourceContextPackage
-} from "../context/source-ingestion";
-import {
-  evaluateDraftForPosting,
-  parseAiPostingDraftOutput,
-  recordDraftRun,
-  type AiPostingDraft,
-  type DraftPostingGate,
-  type DraftRunInputPackage
-} from "../drafts/ai-posting-pipeline";
+import type { PublicXSourceCollectionResult } from "../context/source-collection";
+import type { SourceContextPackage } from "../context/source-ingestion";
+import type { AiPostingDraft, DraftPostingGate } from "../drafts/ai-posting-pipeline";
 import { deliverSelectiveNotification, type SelectiveNotificationDelivery, type SelectiveNotificationIntent, type TelegramNotificationSender } from "../notifications/selective-notification";
 import { evaluateAutonomousPublishingPolicy, type AutonomousPublishingContext, type AutonomousPublishingDecision, type AutonomousSkipReason, type PostingCandidate } from "../policy/automation";
-import type { ProductionDraftGenerationResult, ProductionDraftGenerator } from "../llm/production-draft-generator";
+import type { ProductionDraftGenerator } from "../llm/production-draft-generator";
 import type { PublicXDataProvider, PublicXPostSnapshot } from "../providers/public-x";
 import type { XPostInput, XPostOutput } from "../providers/x-official-publisher";
 import { reportProgress, type ProgressReporter } from "../progress";
 import type { RuntimeRepository } from "../storage/repositories";
-import { buildTopicRadar, recordTopicRadarSelection, type TopicRadarPackage } from "../topics/topic-radar";
+import type { TopicRadarPackage } from "../topics/topic-radar";
 import type { OnlineOperationContext, OnlineOperationExecutor, OnlineOperationExecutorResult } from "./online-runner";
+import { runResearchDraftCore } from "./research-draft-core";
 
 export type ProductionAutoPoster = {
   createPost(input: XPostInput): Promise<XPostOutput>;
 };
 
-export type ProductionOperationMode = "live" | "preview";
-
 export type ProductionOperationExecutorInput = {
   repo: RuntimeRepository;
-  mode?: ProductionOperationMode;
   registry: AccountRegistry;
   accountKey: string;
   publicXProvider: PublicXDataProvider;
@@ -91,8 +76,7 @@ export type ProductionPostReadbackResult =
 
 export type ProductionOperationFinalAction =
   | { kind: "x_auto_post"; actionId: string; tweetId: string; readback: ProductionPostReadbackResult }
-  | { kind: "production_skip"; actionId: string; reason: AutonomousSkipReason; stage: "source" | "topic" | "draft" | "policy"; notificationDelivery?: SelectiveNotificationDelivery }
-  | { kind: "draft_preview"; actionId: string; candidateId: string; postText: string; policyOutcome: AutonomousPublishingDecision["outcome"]; skipReason?: AutonomousSkipReason };
+  | { kind: "production_skip"; actionId: string; reason: AutonomousSkipReason; stage: "source" | "topic" | "draft" | "policy"; notificationDelivery?: SelectiveNotificationDelivery };
 
 export function createProductionOperationExecutor(input: ProductionOperationExecutorInput): OnlineOperationExecutor {
   return async (context) => runProductionOperation(input, context);
@@ -120,192 +104,59 @@ async function runProductionOperation(
   });
   const configSnapshotId = input.configSnapshotId ?? input.repo.saveConfigSnapshot(configSnapshot);
   const shouldLoadPromptForSource = account.enabled && account.data_sources.public_x.enabled;
-  reportProgress(input.onProgress, "production_operation.prompt_for_source.start", { account: input.accountKey });
-  const promptForSource = shouldLoadPromptForSource ? await input.loadPrompt() : undefined;
-  const sourceQueries = promptForSource ? derivePublicXSearchQueriesFromPrompt(promptForSource) : [];
-  reportProgress(input.onProgress, "production_operation.prompt_for_source.ok", { query_count: sourceQueries.length });
-
-  reportProgress(input.onProgress, "production_operation.source_collection.start", {
-    provider: "twitterapi.io",
-    query_count: sourceQueries.length,
-    max_queries: input.maxQueries ?? "default",
-    per_query_limit: input.perQueryLimit ?? "default"
-  });
-  const sourceCollection = await collectAccountPublicXSourceBatch({
-    repo: input.repo,
-    account,
-    provider: input.publicXProvider,
-    traceId: context.traceId,
-    runId: ids.sourceCollectionRunId,
-    auditEventId: ids.sourceCollectionAuditEventId,
-    configSnapshotId,
-    collectedAt: context.startedAt,
-    sourceQueries,
-    maxQueries: input.maxQueries,
-    perQueryLimit: input.perQueryLimit
-  });
-  reportProgress(input.onProgress, "production_operation.source_collection.done", {
-    status: sourceCollection.status,
-    request_units: sourceCollection.requestUnits,
-    material_count: sourceCollection.materials.length
-  });
-  const finishEarlySkip = (stage: "source" | "topic", reason: AutonomousSkipReason) => {
-    recordProductionSkip({
-      repo: input.repo, accountUuid: account.account_uuid, aiRunId: ids.sourceCollectionRunId,
-      actionId: ids.finalActionId, auditEventId: ids.finalActionAuditEventId,
-      traceId: context.traceId, now: context.startedAt, stage, reason
-    });
-    return summarizeEarlySkip(sourceCollection, configSnapshotId, stage, reason);
-  };
-
-  if (sourceCollection.status === "skipped") {
-    reportProgress(input.onProgress, "production_operation.source_collection.skipped", { reason: sourceCollection.skippedReason });
-    return finishEarlySkip("source", "no_source_materials");
-  }
-  if (sourceCollection.materials.length === 0) {
-    reportProgress(input.onProgress, "production_operation.source_collection.empty");
-    return finishEarlySkip("source", "no_source_materials");
-  }
-
-  const prompt = promptForSource ?? await input.loadPrompt();
+  const editorialPrompt = shouldLoadPromptForSource ? await input.loadPrompt() : undefined;
   const recentPublishedPosts = loadRecentPublishedPosts(input.repo, account.account_uuid, input.recentPublishedPostsLimit ?? 50);
-
-  reportProgress(input.onProgress, "production_operation.topic_radar.start", { material_count: sourceCollection.materials.length });
-  let topicRadar: TopicRadarPackage;
-  try {
-    topicRadar = buildTopicRadar({
-      account,
-      configSnapshot,
-      configSnapshotId,
-      prompt,
-      materials: sourceCollection.materials,
-      recentPublishedPosts,
-      observedAt: context.startedAt,
-      candidatesLimit: input.candidatesLimit,
-      duplicateThreshold: input.duplicateThreshold
-    });
-  } catch (error) {
-    if (!(error instanceof ApiError) || error.stage !== "topic_radar" || !/no .*topic/i.test(error.message)) throw error;
-    return finishEarlySkip("topic", "no_eligible_topic");
-  }
-  recordTopicRadarSelection({
-    repo: input.repo,
-    radar: topicRadar,
-    runId: ids.topicRunId,
-    auditEventId: ids.topicAuditEventId,
-    traceId: context.traceId,
-    startedAt: context.startedAt,
-    finishedAt: context.startedAt,
-    model: "topic-radar-production-v0",
-    actorId: "production_operation_topic_radar"
-  });
-  reportProgress(input.onProgress, "production_operation.topic_radar.ok", { selected_topic: topicRadar.selectedTopic.label });
-
-  reportProgress(input.onProgress, "production_operation.source_context.start");
-  const sourceContext = buildSourceContext({
-    account,
-    topic: topicRadar.selectedTopic,
-    materials: sourceCollection.materials,
-    recentPublishedPosts,
-    collectedAt: context.startedAt,
-    materialsLimit: input.materialsLimit,
-    recentPublishedPostsLimit: input.recentPublishedPostsLimit
-  });
-  recordSourceContextIngestion({
-    repo: input.repo,
-    sourceContext,
-    runId: ids.sourceContextRunId,
-    auditEventId: ids.sourceContextAuditEventId,
-    traceId: context.traceId,
-    startedAt: context.startedAt,
-    finishedAt: context.startedAt,
-    actorId: "production_operation_source_ingestion"
-  });
-  reportProgress(input.onProgress, "production_operation.source_context.ok", {
-    material_count: sourceContext.materials.length,
-    recent_published_post_count: sourceContext.recentPublishedPosts.length
-  });
-
-  const draftInput = createDraftInputPackageFromSourceContext({
+  const research = await runResearchDraftCore({
     account,
     configSnapshot,
     configSnapshotId,
-    prompt,
-    sourceContext
-  });
-  reportProgress(input.onProgress, "production_operation.draft_generation.start", {
-    provider: input.draftGenerator.providerName,
-    model: input.draftGenerator.model
-  });
-  const generation = await generateDraftWithLedger({
+    editorialPrompt,
+    publicXProvider: input.publicXProvider,
+    draftGenerator: input.draftGenerator,
     repo: input.repo,
-    generator: input.draftGenerator,
-    inputPackage: draftInput,
-    prompt,
-    runId: ids.draftRunId,
-    auditEventId: ids.draftAuditEventId,
-    apiAuditId: ids.llmApiAuditId,
+    recentPublishedPosts,
+    limits: {
+      maxQueries: input.maxQueries,
+      perQueryLimit: input.perQueryLimit,
+      candidatesLimit: input.candidatesLimit,
+      duplicateThreshold: input.duplicateThreshold,
+      materialsLimit: input.materialsLimit,
+      recentPublishedPostsLimit: input.recentPublishedPostsLimit
+    },
     traceId: context.traceId,
-    now: context.startedAt
+    generatedAt: context.startedAt,
+    onProgress: input.onProgress
   });
-  reportProgress(input.onProgress, "production_operation.draft_generation.raw_output_received", {
-    input_tokens: generation.usage?.inputTokens ?? 0,
-    output_tokens: generation.usage?.outputTokens ?? 0
-  });
-  const draft = parseGeneratedDraftWithLedger({
-    repo: input.repo,
-    inputPackage: draftInput,
-    output: generation.output,
-    runId: ids.draftRunId,
-    auditEventId: ids.draftAuditEventId,
-    traceId: context.traceId,
-    now: context.startedAt,
-    provider: input.draftGenerator.providerName,
-    model: input.draftGenerator.model
-  });
-  recordDraftRun({
-    repo: input.repo,
-    inputPackage: draftInput,
-    draft,
-    runId: ids.draftRunId,
-    auditEventId: ids.draftAuditEventId,
-    traceId: context.traceId,
-    startedAt: context.startedAt,
-    finishedAt: context.startedAt,
-    model: `${input.draftGenerator.providerName}:${input.draftGenerator.model}`,
-    actorId: "production_operation_draft_generator"
-  });
-  reportProgress(input.onProgress, "production_operation.draft_generation.ok", {
-    draft_id: draft.id,
-    text_length: draft.postText.length
-  });
-
-  const draftGate = evaluateDraftForPosting({
-    draft,
-    recentPublishedPosts: draftInput.recentPublishedPosts,
-    duplicateThreshold: input.duplicateThreshold
-  });
-  if (draftGate.status === "blocked") {
-    reportProgress(input.onProgress, "production_operation.draft_gate.blocked", { reasons: draftGate.reasons.length });
-    const skipReason: AutonomousSkipReason = draftGate.reasons.some((reason) => reason.code === "recent_duplicate")
-      ? "recent_duplicate"
-      : draftGate.reasons.some((reason) => reason.code === "post_text_too_long")
-        ? "post_too_long"
-        : "invalid_post_text";
+  const { sourceCollection, topicSelection: topicRadar, sourceContext, draft, draftGate } = research;
+  if (research.contentGate.status !== "ready") {
+    const stage = research.contentGate.stage;
+    const skipReason: AutonomousSkipReason = stage === "source"
+      ? "no_source_materials"
+      : stage === "topic"
+        ? "no_eligible_topic"
+        : research.contentGate.reasons.includes("recent_duplicate")
+          ? "recent_duplicate"
+          : research.contentGate.reasons.includes("post_text_too_long")
+            ? "post_too_long"
+            : "invalid_post_text";
     recordProductionSkip({
-      repo: input.repo, accountUuid: account.account_uuid, aiRunId: ids.draftRunId,
+      repo: input.repo, accountUuid: account.account_uuid,
+      aiRunId: stage === "draft" ? ids.draftRunId : ids.sourceCollectionRunId,
       actionId: ids.finalActionId, auditEventId: ids.finalActionAuditEventId,
-      traceId: context.traceId, now: context.startedAt, stage: "draft", reason: skipReason
+      traceId: context.traceId, now: context.startedAt, stage, reason: skipReason
     });
+    if (stage !== "draft") return summarizeEarlySkip(sourceCollection, configSnapshotId, stage, skipReason);
+    if (!topicRadar || !sourceContext || !draft || !draftGate) {
+      throw productionOperationError("research core returned an incomplete blocked draft");
+    }
     return summarizeCompleted({
-      sourceCollection,
-      topicRadar,
-      sourceContext,
-      draft,
-      draftGate,
+      sourceCollection, topicRadar, sourceContext, draft, draftGate,
       finalAction: { kind: "production_skip", actionId: ids.finalActionId, stage: "draft", reason: skipReason },
       configSnapshotId
     });
+  }
+  if (!topicRadar || !sourceContext || !draft || draftGate?.status !== "ready") {
+    throw productionOperationError("research core returned an incomplete ready result");
   }
 
   reportProgress(input.onProgress, "production_operation.policy.start");
@@ -336,19 +187,7 @@ async function runProductionOperation(
     now: context.startedAt
   });
 
-  const finalAction = (input.mode ?? "live") === "preview"
-    ? recordDraftPreviewAction({
-        repo: input.repo,
-        decision: policyDecision,
-        candidate: draftGate.candidate,
-        policyDecisionId: ids.policyDecisionId,
-        actionId: ids.finalActionId,
-        auditEventId: ids.finalActionAuditEventId,
-        traceId: context.traceId,
-        now: context.startedAt,
-        onProgress: input.onProgress
-      })
-    : await executeProductionFinalAction({
+  const finalAction = await executeProductionFinalAction({
         repo: input.repo,
         decision: policyDecision,
         candidate: draftGate.candidate,
@@ -381,141 +220,6 @@ async function runProductionOperation(
     finalAction,
     configSnapshotId
   });
-}
-
-async function generateDraftWithLedger(input: {
-  repo: RuntimeRepository;
-  generator: ProductionDraftGenerator;
-  inputPackage: Parameters<ProductionDraftGenerator["generateDraft"]>[0]["inputPackage"];
-  prompt: EditorialPrompt;
-  runId: string;
-  auditEventId: string;
-  apiAuditId: string;
-  traceId: string;
-  now: string;
-}): Promise<ProductionDraftGenerationResult> {
-  try {
-    const generation = await input.generator.generateDraft({
-      inputPackage: input.inputPackage,
-      prompt: input.prompt,
-      requestedAt: input.now
-    });
-    input.repo.recordApiCallAudit({
-      id: input.apiAuditId,
-      accountUuid: input.inputPackage.account.accountUuid,
-      provider: input.generator.providerName,
-      operation: "llm_draft_generation",
-      status: "succeeded",
-      requestUnits: 1,
-      startedAt: input.now,
-      finishedAt: input.now,
-      metadata: {
-        model: input.generator.model,
-        provider_response_id: generation.providerResponseId,
-        input_tokens: generation.usage?.inputTokens,
-        output_tokens: generation.usage?.outputTokens
-      }
-    });
-    return generation;
-  } catch (error) {
-    input.repo.transaction(() => {
-      input.repo.recordApiCallAudit({
-        id: input.apiAuditId,
-        accountUuid: input.inputPackage.account.accountUuid,
-        provider: input.generator.providerName,
-        operation: "llm_draft_generation",
-        status: "failed",
-        requestUnits: 1,
-        startedAt: input.now,
-        finishedAt: input.now,
-        metadata: {
-          model: input.generator.model,
-          error: errorMessage(error)
-        }
-      });
-      input.repo.recordAiRun({
-        id: input.runId,
-        accountUuid: input.inputPackage.account.accountUuid,
-        traceId: input.traceId,
-        purpose: "ai_posting_draft",
-        model: `${input.generator.providerName}:${input.generator.model}`,
-        status: "failed",
-        startedAt: input.now,
-        finishedAt: input.now,
-        input: input.inputPackage,
-        error: errorMessage(error)
-      });
-      input.repo.recordAuditEvent({
-        id: input.auditEventId,
-        accountUuid: input.inputPackage.account.accountUuid,
-        eventType: "ai_draft_failed",
-        subjectType: "ai_run",
-        subjectId: input.runId,
-        actorType: "ai",
-        actorId: "production_operation_draft_generator",
-        traceId: input.traceId,
-        occurredAt: input.now,
-        metadata: {
-          provider: input.generator.providerName,
-          model: input.generator.model,
-          error: errorMessage(error)
-        }
-      });
-    });
-    throw error;
-  }
-}
-
-function parseGeneratedDraftWithLedger(input: {
-  repo: RuntimeRepository;
-  inputPackage: DraftRunInputPackage;
-  output: unknown;
-  runId: string;
-  auditEventId: string;
-  traceId: string;
-  now: string;
-  provider: string;
-  model: string;
-}): AiPostingDraft {
-  try {
-    return parseAiPostingDraftOutput({
-      inputPackage: input.inputPackage,
-      output: input.output
-    });
-  } catch (error) {
-    input.repo.transaction(() => {
-      input.repo.recordAiRun({
-        id: input.runId,
-        accountUuid: input.inputPackage.account.accountUuid,
-        traceId: input.traceId,
-        purpose: "ai_posting_draft",
-        model: `${input.provider}:${input.model}`,
-        status: "failed",
-        startedAt: input.now,
-        finishedAt: input.now,
-        input: input.inputPackage,
-        error: errorMessage(error)
-      });
-      input.repo.recordAuditEvent({
-        id: input.auditEventId,
-        accountUuid: input.inputPackage.account.accountUuid,
-        eventType: "ai_draft_failed",
-        subjectType: "ai_run",
-        subjectId: input.runId,
-        actorType: "ai",
-        actorId: "production_operation_draft_generator",
-        traceId: input.traceId,
-        occurredAt: input.now,
-        metadata: {
-          provider: input.provider,
-          model: input.model,
-          failure_stage: "draft_parse",
-          error: errorMessage(error)
-        }
-      });
-    });
-    throw error;
-  }
 }
 
 async function executeProductionFinalAction(input: {
@@ -907,73 +611,6 @@ function recordPolicyEvaluation(input: {
   });
 }
 
-function recordDraftPreviewAction(input: {
-  repo: RuntimeRepository;
-  decision: AutonomousPublishingDecision;
-  candidate: PostingCandidate;
-  policyDecisionId: string;
-  actionId: string;
-  auditEventId: string;
-  traceId: string;
-  now: string;
-  onProgress?: ProgressReporter;
-}): Extract<ProductionOperationFinalAction, { kind: "draft_preview" }> {
-  reportProgress(input.onProgress, "production_operation.preview.no_post", {
-    candidate_id: input.candidate.id,
-    policy_outcome: input.decision.outcome
-  });
-  input.repo.transaction(() => {
-    input.repo.recordAiAction({
-      id: input.actionId,
-      accountUuid: input.decision.accountUuid,
-      decisionId: input.policyDecisionId,
-      actionType: "draft_preview_noop",
-      status: "skipped",
-      startedAt: input.now,
-      finishedAt: input.now,
-      input: {
-        candidate_id: input.candidate.id,
-        policy_outcome: input.decision.outcome,
-        post_text_sha256: sha256(input.candidate.text)
-      },
-      output: {
-        post_text: input.candidate.text,
-        text_length: input.candidate.text.length,
-        verification_urls: input.candidate.verificationUrls,
-        topic_tags: input.candidate.topicTags,
-        evidence_ids: input.candidate.evidenceIds
-      }
-    });
-    input.repo.recordAuditEvent({
-      id: input.auditEventId,
-      accountUuid: input.decision.accountUuid,
-      eventType: "debug_draft_preview_created",
-      subjectType: "ai_action",
-      subjectId: input.actionId,
-      actorType: "system",
-      actorId: "production_operation_preview",
-      traceId: input.traceId,
-      occurredAt: input.now,
-      metadata: {
-        candidate_id: input.candidate.id,
-        policy_decision_id: input.policyDecisionId,
-        policy_outcome: input.decision.outcome,
-        post_text_sha256: sha256(input.candidate.text),
-        text_length: input.candidate.text.length,
-        no_post: true
-      }
-    });
-  });
-  return {
-    kind: "draft_preview",
-    actionId: input.actionId,
-    candidateId: input.candidate.id,
-    postText: input.candidate.text,
-    policyOutcome: input.decision.outcome,
-    skipReason: input.decision.outcome === "skip" ? input.decision.reason : undefined
-  };
-}
-
 function recordProductionSkip(input: { repo: RuntimeRepository; accountUuid: string; aiRunId?: string; decisionId?: string; actionId: string; auditEventId: string; traceId: string; now: string; stage: "source" | "topic" | "draft" | "policy"; reason: AutonomousSkipReason }): void {
   input.repo.transaction(() => {
     input.repo.recordAiAction({
@@ -1091,10 +728,6 @@ function summarizeCompleted(input: {
       policy_outcome: input.policyDecision?.outcome,
       skip_reason: input.policyDecision?.outcome === "skip" ? input.policyDecision.reason : undefined,
       final_action_kind: input.finalAction.kind,
-      preview_candidate_id: input.finalAction.kind === "draft_preview" ? input.finalAction.candidateId : undefined,
-      preview_post_text: input.finalAction.kind === "draft_preview" ? input.finalAction.postText : undefined,
-      preview_policy_outcome: input.finalAction.kind === "draft_preview" ? input.finalAction.policyOutcome : undefined,
-      preview_skip_reason: input.finalAction.kind === "draft_preview" ? input.finalAction.skipReason : undefined,
       tweet_id: input.finalAction.kind === "x_auto_post" ? input.finalAction.tweetId : undefined,
       post_readback_status: input.finalAction.kind === "x_auto_post" ? input.finalAction.readback.status : undefined,
       post_readback_text_matches_candidate:
@@ -1142,14 +775,7 @@ function summarizeEarlySkip(
 function idsFor(traceId: string) {
   return {
     sourceCollectionRunId: `${traceId}:source-collection-run`,
-    sourceCollectionAuditEventId: `${traceId}:source-collection-event`,
-    topicRunId: `${traceId}:topic-run`,
-    topicAuditEventId: `${traceId}:topic-event`,
-    sourceContextRunId: `${traceId}:source-context-run`,
-    sourceContextAuditEventId: `${traceId}:source-context-event`,
-    llmApiAuditId: `${traceId}:llm-api-audit`,
     draftRunId: `${traceId}:draft-run`,
-    draftAuditEventId: `${traceId}:draft-event`,
     policyRunId: `${traceId}:policy-run`,
     policyDecisionId: `${traceId}:policy-decision`,
     policyAuditEventId: `${traceId}:policy-event`,
@@ -1177,9 +803,6 @@ function outcomeForFinalAction(finalAction: ProductionOperationFinalAction): "co
 }
 
 function finalActionLabel(finalAction: ProductionOperationFinalAction): string {
-  if (finalAction.kind === "draft_preview") {
-    return "draft_preview_noop";
-  }
   if (finalAction.kind === "x_auto_post") {
     return "x_official_auto_post";
   }

@@ -68,6 +68,8 @@ export type AccountCredentials = {
   xOfficialRefreshToken?: string;
 };
 
+export type PublicXCredentials = Pick<AccountCredentials, "accountKey" | "twitterApiIoApiKey">;
+
 export type TelegramNotificationCredentials = {
   botToken?: string;
   notificationChannelChatId?: string;
@@ -139,6 +141,7 @@ export async function resolveAccountCredentials(params: {
   accountKey?: string;
   secretsPath?: string;
   env?: CredentialEnv;
+  includeXOfficial?: boolean;
 }): Promise<AccountCredentials> {
   const env = params.env ?? process.env;
   const accountKey = params.accountKey ?? env.X_DEBUG_ACCOUNT_KEY;
@@ -169,8 +172,8 @@ export async function resolveAccountCredentials(params: {
     secrets.global_providers?.twitterapi_io?.api_key
   );
 
-  const xOfficialAccessToken = firstUsableSecretValue(env.X_DEBUG_ACCESS_TOKEN, account.x_official?.access_token);
-  const xOfficialRefreshToken = firstUsableSecretValue(env.X_DEBUG_REFRESH_TOKEN, account.x_official?.refresh_token);
+  const xOfficialAccessToken = params.includeXOfficial === false ? undefined : firstUsableSecretValue(env.X_DEBUG_ACCESS_TOKEN, account.x_official?.access_token);
+  const xOfficialRefreshToken = params.includeXOfficial === false ? undefined : firstUsableSecretValue(env.X_DEBUG_REFRESH_TOKEN, account.x_official?.refresh_token);
 
   return {
     accountKey,
@@ -178,6 +181,11 @@ export async function resolveAccountCredentials(params: {
     xOfficialAccessToken,
     xOfficialRefreshToken
   };
+}
+
+export async function resolvePublicXCredentials(params: Parameters<typeof resolveAccountCredentials>[0]): Promise<PublicXCredentials> {
+  const credentials = await resolveAccountCredentials({ ...params, includeXOfficial: false });
+  return { accountKey: credentials.accountKey, twitterApiIoApiKey: credentials.twitterApiIoApiKey };
 }
 
 export async function resolveTelegramNotificationCredentials(params: {

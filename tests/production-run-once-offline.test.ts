@@ -10,7 +10,7 @@ import accountsExample from "./fixtures/accounts";
 import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
 import { parseAccountRegistryConfig, resolveAccountRef } from "../src/lib/accounts/registry";
 import { parseProductionOnlineRunLoopArgs, parseProductionOnlineRunOnceArgs } from "../src/lib/orchestration/production-runner-args";
-import { runProductionLocalPreflight } from "../src/lib/orchestration/production-preflight";
+import { runProductionLocalPreflight, runResearchPreviewLocalPreflight } from "../src/lib/orchestration/production-preflight";
 import { createProductionSourceCollectionExecutor } from "../src/lib/orchestration/production-source-collection-executor";
 import { runOnlineOperationOnce } from "../src/lib/orchestration/online-runner";
 import type { PublicXDataProvider, PublicXSearchInput } from "../src/lib/providers/public-x";
@@ -92,12 +92,11 @@ describe("production run-once source context and topic integration", () => {
     expect(promptLoads).toBe(1);
   });
 
-  it("allows draft preview preflight without X posting or Telegram credentials", async () => {
+  it("allows research preview preflight without X posting or Telegram credentials", async () => {
     const registry = parseAccountRegistryConfig(accountsExample);
     let promptLoads = 0;
 
-    const result = await runProductionLocalPreflight({
-      mode: "draft_preview",
+    const result = await runResearchPreviewLocalPreflight({
       registry,
       accountKey: "zh-tech",
       accountCredentials: {

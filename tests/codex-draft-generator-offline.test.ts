@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -9,11 +9,10 @@ import type { DraftRunInputPackage } from "../src/lib/drafts/ai-posting-pipeline
 import {
   checkCodexCliRuntime,
   CodexCliDraftGenerator,
-  readCodexSession,
-  writeCodexSession,
   type CodexExecInvocation,
   type CodexExecResult
 } from "../src/lib/providers/codex-draft-generator";
+import type { ProgressEvent } from "../src/lib/progress";
 
 const now = "2026-06-24T04:00:00.000Z";
 const promptText = "账号方向：AI、open_source。\n发帖原则：自然、具体、可复盘。";
@@ -27,215 +26,129 @@ const draftOutput = {
 };
 
 describe("Codex CLI draft generator", () => {
-  it("starts a persistent Codex session and stores the account thread id", async () => {
-    const sessionDir = await tempDir();
+  it("uses one ephemeral invocation and ignores returned thread metadata", async () => {
+    const invocations: CodexExecInvocation[] = [];
+    const progress: ProgressEvent[] = [];
+    const generator = new CodexCliDraftGenerator({
+      command: "codex-test",
+      cwd: "/workspace/post-foundry",
+      model: "gpt-codex-test",
+      enableSearch: true,
+      onProgress: (event) => progress.push(event),
+      runner: async (invocation) => {
+        invocations.push(invocation);
+        const schemaPath = invocation.args[invocation.args.indexOf("--output-schema") + 1];
+        const schema = JSON.parse(await readFile(schemaPath, "utf8")) as { required: string[] };
+        expect(schema.required).toEqual(["draft_id", "post_text", "urls", "topic_tags", "evidence_ids", "internal_notes"]);
+        return okJsonl({ hidden: "thread metadata is ignored" }, draftOutput, { input_tokens: 120, output_tokens: 30 });
+      }
+    });
+
+    await expect(generator.generateDraft(generationInput())).resolves.toMatchObject({
+      output: draftOutput,
+      usage: { inputTokens: 120, outputTokens: 30 },
+      providerResponseId: expect.stringMatching(/^codex:[a-f0-9]{24}$/)
+    });
+
+    expect(invocations).toHaveLength(1);
+    expect(invocations[0]).toMatchObject({
+      command: "codex-test",
+      cwd: "/workspace/post-foundry",
+      timeoutMs: 180_000
+    });
+    expect(invocations[0].args).toEqual([
+      "--ask-for-approval",
+      "never",
+      "--search",
+      "exec",
+      "--ephemeral",
+      "--sandbox",
+      "read-only",
+      "--json",
+      "--output-schema",
+      expect.stringContaining("ai-posting-draft-output.schema.json"),
+      "--model",
+      "gpt-codex-test",
+      "-"
+    ]);
+    expect(invocations[0].args).not.toContain("resume");
+    expect(invocations[0].stdin).toContain("Never open x.com");
+    expect(invocations[0].stdin).toContain("non-X web search");
+    expect(invocations[0].stdin).toContain("账号方向：AI、open_source。");
+    expect(invocations[0].stdin).toContain("public-x:tweet-ai-1");
+    expect(progress).toContainEqual({
+      event: "codex_exec.start",
+      fields: {
+        account: "zh-tech",
+        mode: "ephemeral",
+        search: true,
+        timeout_ms: 180_000
+      }
+    });
+    expect(JSON.stringify(progress)).not.toContain("thread");
+  });
+
+  it("keeps repeated and concurrent account calls independent and leaves legacy session files untouched", async () => {
+    const root = await tempDir();
+    const legacyDir = join(root, "data", "codex-sessions");
+    const legacyPath = join(legacyDir, "legacy.json");
     const invocations: CodexExecInvocation[] = [];
     try {
+      await mkdir(legacyDir, { recursive: true });
+      await writeFile(legacyPath, "{\"threadId\":\"must-not-be-read\"}\n", "utf8");
       const generator = new CodexCliDraftGenerator({
         command: "codex-test",
-        cwd: "/workspace/post-foundry",
-        model: "gpt-codex-test",
-        enableSearch: true,
-        sessionDir,
-        now: () => now,
+        cwd: root,
         runner: async (invocation) => {
           invocations.push(invocation);
-          const schemaPath = invocation.args[invocation.args.indexOf("--output-schema") + 1];
-          const schema = JSON.parse(await readFile(schemaPath, "utf8")) as { required: string[] };
-          expect(schema.required).toEqual(["draft_id", "post_text", "urls", "topic_tags", "evidence_ids", "internal_notes"]);
-          return okJsonl("thread-zh-tech-1", draftOutput, { input_tokens: 120, output_tokens: 30 });
+          return okJsonl("historical-thread-" + invocations.length, draftOutput);
         }
       });
 
-      await expect(generator.generateDraft(generationInput())).resolves.toMatchObject({
-        output: draftOutput,
-        usage: { inputTokens: 120, outputTokens: 30 },
-        providerResponseId: expect.stringMatching(/^codex:[a-f0-9]{24}$/)
-      });
-
-      expect(invocations).toHaveLength(1);
-      expect(invocations[0]).toMatchObject({
-        command: "codex-test",
-        cwd: "/workspace/post-foundry",
-        timeoutMs: 180_000
-      });
-      expect(invocations[0].args).toEqual([
-        "--ask-for-approval",
-        "never",
-        "--search",
-        "exec",
-        "--sandbox",
-        "read-only",
-        "--json",
-        "--output-schema",
-        expect.stringContaining("ai-posting-draft-output.schema.json"),
-        "--model",
-        "gpt-codex-test",
-        "-"
+      await Promise.all([
+        generator.generateDraft(generationInput("zh-tech")),
+        generator.generateDraft(generationInput("en-tech"))
       ]);
-      expect(invocations[0].args).not.toContain("--ephemeral");
-      expect(invocations[0].stdin).toContain("Never open x.com");
-      expect(invocations[0].stdin).toContain("non-X web search");
-      expect(invocations[0].stdin).toContain("账号方向：AI、open_source。");
-      expect(invocations[0].stdin).toContain("发帖原则：自然、具体、可复盘。");
-      expect(invocations[0].stdin).toContain("public-x:tweet-ai-1");
-      await expect(readCodexSession({ accountKey: "zh-tech", sessionDir })).resolves.toEqual({
-        accountKey: "zh-tech",
-        threadId: "thread-zh-tech-1",
-        updatedAt: now
-      });
+      await generator.generateDraft(generationInput("zh-tech"));
+
+      expect(invocations).toHaveLength(3);
+      expect(invocations.every((invocation) => invocation.args.includes("--ephemeral"))).toBe(true);
+      expect(invocations.every((invocation) => !invocation.args.includes("resume"))).toBe(true);
+      expect(invocations.every((invocation) => !invocation.args.some((arg) => arg.startsWith("historical-thread-")))).toBe(true);
+      await expect(readFile(legacyPath, "utf8")).resolves.toBe("{\"threadId\":\"must-not-be-read\"}\n");
+      await expect(readdir(legacyDir)).resolves.toEqual(["legacy.json"]);
     } finally {
-      await rm(sessionDir, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
     }
   });
 
-  it("does not expire old account Codex sessions unless max age is configured", async () => {
-    const sessionDir = await tempDir();
+  it("keeps ephemeral mode when non-X web search is disabled", async () => {
     const invocations: CodexExecInvocation[] = [];
-    try {
-      await writeCodexSession({
-        accountKey: "zh-tech",
-        sessionDir,
-        threadId: "thread-old-but-valid",
-        updatedAt: "2026-01-01T00:00:00.000Z"
-      });
-      const generator = new CodexCliDraftGenerator({
-        command: "codex-test",
-        sessionDir,
-        now: () => now,
-        runner: async (invocation) => {
-          invocations.push(invocation);
-          return okJsonl("thread-old-but-valid", draftOutput);
-        }
-      });
+    const generator = new CodexCliDraftGenerator({
+      enableSearch: false,
+      runner: async (invocation) => {
+        invocations.push(invocation);
+        return okJsonl("ignored-thread", draftOutput);
+      }
+    });
 
-      await generator.generateDraft(generationInput());
+    await generator.generateDraft(generationInput());
 
-      expect(invocations).toHaveLength(1);
-      expect(invocations[0].args).toContain("resume");
-      expect(invocations[0].args).toContain("thread-old-but-valid");
-      await expect(readCodexSession({ accountKey: "zh-tech", sessionDir })).resolves.toMatchObject({
-        threadId: "thread-old-but-valid",
-        updatedAt: now
-      });
-    } finally {
-      await rm(sessionDir, { recursive: true, force: true });
-    }
-  });
-
-  it("expires stored account Codex sessions after the configured max age", async () => {
-    const sessionDir = await tempDir();
-    const invocations: CodexExecInvocation[] = [];
-    try {
-      await writeCodexSession({
-        accountKey: "zh-tech",
-        sessionDir,
-        threadId: "thread-stale",
-        updatedAt: "2026-06-20T04:00:00.000Z"
-      });
-      const generator = new CodexCliDraftGenerator({
-        command: "codex-test",
-        sessionDir,
-        sessionMaxAgeHours: 72,
-        now: () => now,
-        runner: async (invocation) => {
-          invocations.push(invocation);
-          return okJsonl("thread-fresh", draftOutput);
-        }
-      });
-
-      await generator.generateDraft(generationInput());
-
-      expect(invocations).toHaveLength(1);
-      expect(invocations[0].args).not.toContain("resume");
-      await expect(readCodexSession({ accountKey: "zh-tech", sessionDir })).resolves.toMatchObject({
-        threadId: "thread-fresh",
-        updatedAt: now
-      });
-    } finally {
-      await rm(sessionDir, { recursive: true, force: true });
-    }
-  });
-
-  it("resumes the stored account Codex session by default", async () => {
-    const sessionDir = await tempDir();
-    const invocations: CodexExecInvocation[] = [];
-    try {
-      await writeCodexSession({
-        accountKey: "zh-tech",
-        sessionDir,
-        threadId: "thread-zh-tech-existing",
-        updatedAt: "2026-06-24T03:00:00.000Z"
-      });
-      const generator = new CodexCliDraftGenerator({
-        command: "codex-test",
-        cwd: "/workspace/post-foundry",
-        sessionDir,
-        now: () => now,
-        runner: async (invocation) => {
-          invocations.push(invocation);
-          return okJsonl("thread-zh-tech-existing", draftOutput);
-        }
-      });
-
-      await generator.generateDraft(generationInput());
-
-      expect(invocations).toHaveLength(1);
-      expect(invocations[0].args).toEqual([
-        "--ask-for-approval",
-        "never",
-        "--search",
-        "exec",
-        "--sandbox",
-        "read-only",
-        "resume",
-        "--json",
-        "--output-schema",
-        expect.stringContaining("ai-posting-draft-output.schema.json"),
-        "thread-zh-tech-existing",
-        "-"
-      ]);
-      await expect(readCodexSession({ accountKey: "zh-tech", sessionDir })).resolves.toMatchObject({
-        threadId: "thread-zh-tech-existing",
-        updatedAt: now
-      });
-    } finally {
-      await rm(sessionDir, { recursive: true, force: true });
-    }
-  });
-
-  it("resetSession forgets the stored account session before drafting", async () => {
-    const sessionDir = await tempDir();
-    const invocations: CodexExecInvocation[] = [];
-    try {
-      await writeCodexSession({
-        accountKey: "zh-tech",
-        sessionDir,
-        threadId: "thread-old",
-        updatedAt: "2026-06-24T03:00:00.000Z"
-      });
-      const generator = new CodexCliDraftGenerator({
-        command: "codex-test",
-        sessionDir,
-        resetSession: true,
-        now: () => now,
-        runner: async (invocation) => {
-          invocations.push(invocation);
-          return okJsonl("thread-new", draftOutput);
-        }
-      });
-
-      await generator.generateDraft(generationInput());
-
-      expect(invocations).toHaveLength(1);
-      expect(invocations[0].args).toContain("exec");
-      expect(invocations[0].args).not.toContain("resume");
-      await expect(readCodexSession({ accountKey: "zh-tech", sessionDir })).resolves.toMatchObject({
-        threadId: "thread-new"
-      });
-    } finally {
-      await rm(sessionDir, { recursive: true, force: true });
-    }
+    expect(invocations[0].args).toEqual([
+      "--ask-for-approval",
+      "never",
+      "exec",
+      "--ephemeral",
+      "--sandbox",
+      "read-only",
+      "--json",
+      "--output-schema",
+      expect.stringContaining("ai-posting-draft-output.schema.json"),
+      "--config",
+      "web_search=\"disabled\"",
+      "-"
+    ]);
+    expect(invocations[0].stdin).toContain("Do not use web search");
   });
 
   it("maps codex exec nonzero exits to provider errors", async () => {
@@ -248,6 +161,33 @@ describe("Codex CLI draft generator", () => {
     });
 
     await expect(generator.generateDraft(generationInput())).rejects.toMatchObject({
+      code: "provider_error",
+      provider: "codex",
+      stage: "codex_exec"
+    });
+  });
+
+  it("keeps missing executable and timeout failures inside the Codex provider boundary", async () => {
+    const missingExecutable = Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" });
+    await expect(
+      new CodexCliDraftGenerator({
+        runner: async () => {
+          throw missingExecutable;
+        }
+      }).generateDraft(generationInput())
+    ).rejects.toMatchObject({
+      code: "missing_credentials",
+      provider: "codex",
+      stage: "codex_exec"
+    });
+
+    await expect(
+      new CodexCliDraftGenerator({
+        runner: async () => {
+          throw new Error("Codex CLI timed out after 10ms");
+        }
+      }).generateDraft(generationInput())
+    ).rejects.toMatchObject({
       code: "provider_error",
       provider: "codex",
       stage: "codex_exec"
@@ -293,39 +233,37 @@ describe("Codex CLI draft generator", () => {
   });
 
   it("rejects an explicit not-logged-in status", async () => {
-    await expect(
-      checkCodexCliRuntime({
+    let caught: unknown;
+    try {
+      await checkCodexCliRuntime({
         runner: async (invocation) => (invocation.args[0] === "--version" ? ok("codex 1.2.3") : ok("Not logged in"))
-      })
-    ).rejects.toSatisfy((error: unknown) => {
-      expect(isApiError(error)).toBe(true);
-      if (!isApiError(error)) {
-        return false;
-      }
-      expect(error).toMatchObject({
-        code: "missing_credentials",
-        provider: "codex",
-        stage: "codex_preflight_login"
       });
-      return true;
+    } catch (error) {
+      caught = error;
+    }
+    expect(isApiError(caught)).toBe(true);
+    expect(caught).toMatchObject({
+      code: "missing_credentials",
+      provider: "codex",
+      stage: "codex_preflight_login"
     });
   });
 });
 
-function generationInput() {
+function generationInput(accountKey = "zh-tech") {
   return {
-    inputPackage: inputPackage(),
-    prompt: initialPrompt(),
+    inputPackage: inputPackage(accountKey),
+    prompt: editorialPrompt(accountKey),
     requestedAt: now
   };
 }
 
-function inputPackage(): DraftRunInputPackage {
+function inputPackage(accountKey: string): DraftRunInputPackage {
   return {
     kind: "ai_posting_draft_input_v1",
     account: {
       accountUuid: "018f8a6d-7f31-7b0a-a8b2-1c0adca0e001",
-      accountKey: "zh-tech",
+      accountKey,
       configVersion: 1,
       configHash: sha256("config"),
       language: "zh-CN",
@@ -372,9 +310,9 @@ function inputPackage(): DraftRunInputPackage {
   };
 }
 
-function initialPrompt(): EditorialPrompt {
+function editorialPrompt(accountKey: string): EditorialPrompt {
   return {
-    accountKey: "zh-tech",
+    accountKey,
     source: "file",
     prompt: promptText,
     promptSha256: sha256(promptText),
@@ -384,7 +322,7 @@ function initialPrompt(): EditorialPrompt {
 }
 
 function okJsonl(
-  threadId: string,
+  threadId: unknown,
   output: unknown,
   usage: { input_tokens?: number; output_tokens?: number } = { input_tokens: 10, output_tokens: 5 }
 ): CodexExecResult {

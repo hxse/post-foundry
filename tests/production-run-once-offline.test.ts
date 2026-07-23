@@ -37,20 +37,14 @@ describe("production run-once source context and topic integration", () => {
         "--source-max-requests",
         "2",
         "--source-per-query-limit",
-        "3",
-        "--codex-session-dir",
-        "/tmp/post-foundry-codex-sessions",
-        "--codex-session-max-age-hours",
-        "72"
+        "3"
       ])
     ).toMatchObject({
       account: "zh-tech",
       secretsFile: "secrets/accounts.local.json",
       dbFile: "/tmp/post-foundry.sqlite",
       sourceMaxRequests: 2,
-      sourcePerQueryLimit: 3,
-      codexSessionDir: "/tmp/post-foundry-codex-sessions",
-      codexSessionMaxAgeHours: 72
+      sourcePerQueryLimit: 3
     });
 
     expect(parseProductionOnlineRunOnceArgs(["--account", "zh-tech"])).toMatchObject({ account: "zh-tech" });
@@ -64,6 +58,10 @@ describe("production run-once source context and topic integration", () => {
       .toThrow("Unknown argument: --one-time-prompt");
     expect(() => parseProductionOnlineRunOnceArgs(["--account", "zh-tech", "--one-time-prompt", "临时提示"]))
       .toThrow("Unknown argument: --one-time-prompt");
+    expect(() => parseProductionOnlineRunOnceArgs(["--account", "zh-tech", "--codex-session-dir", "data/codex-sessions"]))
+      .toThrow("Unknown argument: --codex-session-dir");
+    expect(() => parseProductionOnlineRunLoopArgs(["--account", "zh-tech", "--codex-session-max-age-hours", "72"]))
+      .toThrow("Unknown argument: --codex-session-max-age-hours");
   });
 
   it("checks local production launch preflight before opening runtime DB or providers", async () => {

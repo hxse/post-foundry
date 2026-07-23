@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ApiError } from "../api/errors";
 import type { ProductionDraftGenerationInput, ProductionDraftGenerationResult } from "../llm/production-draft-generator";
 import { reportProgress, type ProgressReporter } from "../progress";
@@ -32,12 +32,6 @@ export type CodexCliRuntimeCheck = {
   loginStatus: string;
 };
 
-export type CodexSessionRecord = {
-  accountKey: string;
-  threadId: string;
-  updatedAt: string;
-};
-
 export type CodexCliDraftGeneratorOptions = {
   command?: string;
   cwd?: string;
@@ -45,18 +39,12 @@ export type CodexCliDraftGeneratorOptions = {
   enableSearch?: boolean;
   timeoutMs?: number;
   runner?: CodexExecRunner;
-  sessionDir?: string;
-  sessionMaxAgeHours?: number;
-  resetSession?: boolean;
-  now?: () => string;
   onProgress?: ProgressReporter;
 };
 
 const defaultCodexCommand = "codex";
 const defaultTimeoutMs = 180_000;
-const defaultCodexSessionDir = "data/codex-sessions";
 const maxCapturedOutputLength = 1_000_000;
-const threadIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
 export class CodexCliDraftGenerator {
   readonly providerName = "codex";
@@ -68,10 +56,6 @@ export class CodexCliDraftGenerator {
   private readonly enableSearch: boolean;
   private readonly timeoutMs: number;
   private readonly runner: CodexExecRunner;
-  private readonly sessionDir: string;
-  private readonly sessionMaxAgeHours?: number;
-  private readonly resetSession: boolean;
-  private readonly now: () => string;
   private readonly onProgress?: ProgressReporter;
 
   constructor(options: CodexCliDraftGeneratorOptions = {}) {
@@ -82,37 +66,12 @@ export class CodexCliDraftGenerator {
     this.enableSearch = options.enableSearch ?? true;
     this.timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
     this.runner = options.runner ?? defaultCodexExecRunner;
-    this.sessionDir = options.sessionDir ?? defaultCodexSessionDir;
-    this.sessionMaxAgeHours = options.sessionMaxAgeHours;
-    if (this.sessionMaxAgeHours !== undefined && (!Number.isFinite(this.sessionMaxAgeHours) || this.sessionMaxAgeHours <= 0)) {
-      throw new ApiError({
-        code: "invalid_request",
-        provider: "local",
-        stage: "codex_session_store",
-        message: "Codex session max age must be a positive number of hours"
-      });
-    }
-    this.resetSession = options.resetSession ?? false;
-    this.now = options.now ?? (() => new Date().toISOString());
     this.onProgress = options.onProgress;
   }
 
   async generateDraft(input: ProductionDraftGenerationInput): Promise<ProductionDraftGenerationResult> {
     const accountKey = input.inputPackage.account.accountKey;
-    const now = this.now();
     reportProgress(this.onProgress, "codex_draft.start", { account: accountKey });
-    if (this.resetSession) {
-      reportProgress(this.onProgress, "codex_session.reset", { account: accountKey, reason: "manual" });
-      await resetCodexSession({ accountKey, sessionDir: this.sessionDir });
-    }
-    const storedSession = this.resetSession ? undefined : await readCodexSession({ accountKey, sessionDir: this.sessionDir });
-    const existingSession =
-      storedSession && !isCodexSessionExpired(storedSession, now, this.sessionMaxAgeHours) ? storedSession : undefined;
-    if (storedSession && !existingSession) {
-      reportProgress(this.onProgress, "codex_session.reset", { account: accountKey, reason: "expired" });
-      await resetCodexSession({ accountKey, sessionDir: this.sessionDir });
-    }
-    reportProgress(this.onProgress, existingSession ? "codex_session.reuse" : "codex_session.new", { account: accountKey });
     const tempDir = await mkdtemp(join(tmpdir(), "post-foundry-codex-draft-"));
     try {
       const schemaPath = join(tempDir, "ai-posting-draft-output.schema.json");
@@ -120,12 +79,11 @@ export class CodexCliDraftGenerator {
       const args = buildCodexExecArgs({
         schemaPath,
         model: this.modelOverride,
-        enableSearch: this.enableSearch,
-        sessionId: existingSession?.threadId
+        enableSearch: this.enableSearch
       });
       reportProgress(this.onProgress, "codex_exec.start", {
         account: accountKey,
-        session: existingSession ? "resume" : "new",
+        mode: "ephemeral",
         search: this.enableSearch,
         timeout_ms: this.timeoutMs
       });
@@ -142,16 +100,6 @@ export class CodexCliDraftGenerator {
       const codexOutput = parseCodexJsonlOutput(result.stdout);
       const output = parseCodexJsonOutput(codexOutput.finalMessage);
       reportProgress(this.onProgress, "codex_output.parsed", { account: accountKey });
-      const threadId = codexOutput.threadId ?? existingSession?.threadId;
-      if (threadId) {
-        await writeCodexSession({
-          accountKey,
-          sessionDir: this.sessionDir,
-          threadId,
-          updatedAt: now
-        });
-        reportProgress(this.onProgress, "codex_session.updated", { account: accountKey });
-      }
       return {
         output,
         usage: codexOutput.usage,
@@ -211,111 +159,10 @@ export async function checkCodexCliRuntime(options: {
   };
 }
 
-export async function readCodexSession(input: { accountKey: string; sessionDir?: string }): Promise<CodexSessionRecord | undefined> {
-  const path = codexSessionFilePath(input.sessionDir, input.accountKey);
-  let text: string;
-  try {
-    text = await readFile(path, "utf8");
-  } catch (error) {
-    if (isNodeErrorCode(error, "ENOENT")) {
-      return undefined;
-    }
-    throw new ApiError({
-      code: "provider_error",
-      provider: "local",
-      stage: "codex_session_store",
-      message: "Failed to read Codex session record",
-      details: error
-    });
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw invalidCodexSession("Codex session record is not valid JSON", error);
-  }
-  const record = sanitizeCodexSessionRecord(parsed);
-  if (record.accountKey !== input.accountKey) {
-    throw invalidCodexSession("Codex session record account key does not match requested account", {
-      requested: input.accountKey,
-      stored: record.accountKey
-    });
-  }
-  return record;
-}
-
-export async function writeCodexSession(input: {
-  accountKey: string;
-  sessionDir?: string;
-  threadId: string;
-  updatedAt: string;
-}): Promise<CodexSessionRecord> {
-  const record = sanitizeCodexSessionRecord({
-    accountKey: input.accountKey,
-    threadId: input.threadId,
-    updatedAt: input.updatedAt
-  });
-  const path = codexSessionFilePath(input.sessionDir, input.accountKey);
-  await mkdir(resolve(input.sessionDir ?? defaultCodexSessionDir), { recursive: true });
-  const tempPath = path + ".tmp-" + process.pid + "-" + Date.now();
-  try {
-    await writeFile(tempPath, JSON.stringify(record, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
-    await rename(tempPath, path);
-  } catch (error) {
-    await unlink(tempPath).catch(() => undefined);
-    throw new ApiError({
-      code: "provider_error",
-      provider: "local",
-      stage: "codex_session_store",
-      message: "Failed to write Codex session record",
-      details: error
-    });
-  }
-  return record;
-}
-
-export async function resetCodexSession(input: { accountKey: string; sessionDir?: string }): Promise<{ removed: boolean; path: string }> {
-  const path = codexSessionFilePath(input.sessionDir, input.accountKey);
-  try {
-    await unlink(path);
-    return { removed: true, path };
-  } catch (error) {
-    if (isNodeErrorCode(error, "ENOENT")) {
-      return { removed: false, path };
-    }
-    throw new ApiError({
-      code: "provider_error",
-      provider: "local",
-      stage: "codex_session_store",
-      message: "Failed to reset Codex session record",
-      details: error
-    });
-  }
-}
-
-export function codexSessionFilePath(sessionDir: string | undefined, accountKey: string): string {
-  const safePrefix = sanitizeAccountKeyForFilename(accountKey).slice(0, 80) || "account";
-  return join(resolve(sessionDir ?? defaultCodexSessionDir), safePrefix + "-" + sha256(accountKey).slice(0, 12) + ".json");
-}
-
-function isCodexSessionExpired(session: CodexSessionRecord, now: string, maxAgeHours: number | undefined): boolean {
-  if (maxAgeHours === undefined) {
-    return false;
-  }
-  const updatedAtMs = Date.parse(session.updatedAt);
-  const nowMs = Date.parse(now);
-  if (Number.isNaN(updatedAtMs) || Number.isNaN(nowMs)) {
-    return true;
-  }
-  return nowMs - updatedAtMs >= maxAgeHours * 60 * 60 * 1000;
-}
-
 function buildCodexExecArgs(input: {
   schemaPath: string;
   model?: string;
   enableSearch: boolean;
-  sessionId?: string;
 }): string[] {
   const globalArgs = ["--ask-for-approval", "never"];
   if (input.enableSearch) {
@@ -328,10 +175,7 @@ function buildCodexExecArgs(input: {
   if (input.model) {
     sharedArgs.push("--model", input.model);
   }
-  if (input.sessionId) {
-    return [...globalArgs, "exec", "--sandbox", "read-only", "resume", ...sharedArgs, input.sessionId, "-"];
-  }
-  return [...globalArgs, "exec", "--sandbox", "read-only", ...sharedArgs, "-"];
+  return [...globalArgs, "exec", "--ephemeral", "--sandbox", "read-only", ...sharedArgs, "-"];
 }
 
 async function runCodexInvocation(input: {
@@ -494,7 +338,6 @@ function draftOutputJsonSchema(): Record<string, unknown> {
 }
 
 function parseCodexJsonlOutput(stdout: string): {
-  threadId?: string;
   finalMessage: string;
   usage?: { inputTokens?: number; outputTokens?: number };
 } {
@@ -508,7 +351,6 @@ function parseCodexJsonlOutput(stdout: string): {
     });
   }
 
-  let threadId: string | undefined;
   let finalMessage: string | undefined;
   let usage: { inputTokens?: number; outputTokens?: number } | undefined;
   for (const line of text.split(/\r?\n/)) {
@@ -531,9 +373,6 @@ function parseCodexJsonlOutput(stdout: string): {
       continue;
     }
     const typedEvent = event as Record<string, unknown>;
-    if (typedEvent.type === "thread.started" && typeof typedEvent.thread_id === "string") {
-      threadId = sanitizeThreadId(typedEvent.thread_id);
-    }
     if (typedEvent.type === "item.completed" && typedEvent.item && typeof typedEvent.item === "object") {
       const item = typedEvent.item as Record<string, unknown>;
       if (item.type === "agent_message" && typeof item.text === "string") {
@@ -562,7 +401,7 @@ function parseCodexJsonlOutput(stdout: string): {
       message: "Codex JSONL output did not contain a final agent message"
     });
   }
-  return { threadId, finalMessage, usage };
+  return { finalMessage, usage };
 }
 
 function parseCodexJsonOutput(stdout: string): unknown {
@@ -586,43 +425,6 @@ function parseCodexJsonOutput(stdout: string): unknown {
       details: error
     });
   }
-}
-
-function sanitizeCodexSessionRecord(value: unknown): CodexSessionRecord {
-  if (!value || typeof value !== "object") {
-    throw invalidCodexSession("Codex session record must be an object");
-  }
-  const record = value as Record<string, unknown>;
-  if (typeof record.accountKey !== "string" || !record.accountKey.trim()) {
-    throw invalidCodexSession("Codex session record accountKey is invalid");
-  }
-  if (typeof record.updatedAt !== "string" || Number.isNaN(Date.parse(record.updatedAt)) || !record.updatedAt.includes("T")) {
-    throw invalidCodexSession("Codex session record updatedAt is invalid");
-  }
-  return {
-    accountKey: record.accountKey,
-    threadId: sanitizeSessionThreadId(record.threadId),
-    updatedAt: record.updatedAt
-  };
-}
-
-function sanitizeSessionThreadId(value: unknown): string {
-  if (typeof value !== "string" || !threadIdPattern.test(value)) {
-    throw invalidCodexSession("Codex session record threadId is invalid");
-  }
-  return value;
-}
-
-function sanitizeThreadId(value: unknown): string {
-  if (typeof value !== "string" || !threadIdPattern.test(value)) {
-    throw new ApiError({
-      code: "provider_schema_drift",
-      provider: "codex",
-      stage: "codex_output_parse",
-      message: "Codex thread id is invalid"
-    });
-  }
-  return value;
 }
 
 function sanitizeUsage(value: Record<string, unknown>): { inputTokens?: number; outputTokens?: number } | undefined {
@@ -649,20 +451,6 @@ function readOptionalNonNegativeInteger(value: unknown): number | undefined {
   return value;
 }
 
-function invalidCodexSession(message: string, details?: unknown): ApiError {
-  return new ApiError({
-    code: "provider_schema_drift",
-    provider: "local",
-    stage: "codex_session_store",
-    message,
-    details
-  });
-}
-
-function sanitizeAccountKeyForFilename(accountKey: string): string {
-  return accountKey.replace(/[^A-Za-z0-9._-]/g, "_");
-}
-
 function normalizeOutput(stdout: string, stderr: string): string {
   return (stdout.trim() || stderr.trim() || "unknown").slice(0, 500);
 }
@@ -684,8 +472,4 @@ function sha256(value: string): string {
 
 function isMissingExecutableError(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "ENOENT");
-}
-
-function isNodeErrorCode(error: unknown, code: string): boolean {
-  return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: string }).code === code);
 }

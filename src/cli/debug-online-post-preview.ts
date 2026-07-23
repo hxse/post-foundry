@@ -62,8 +62,6 @@ async function main(): Promise<void> {
         publicXProvider: new TwitterApiIoPublicXAdapter({ apiKey: credentials.twitterApiIoApiKey }),
         draftGenerator: new CodexCliDraftGenerator({
           cwd: process.cwd(),
-          sessionDir: args.codexSessionDir,
-          sessionMaxAgeHours: args.codexSessionMaxAgeHours,
           onProgress: printCliProgress
         }),
         autoPoster: forbiddenAutoPoster(),

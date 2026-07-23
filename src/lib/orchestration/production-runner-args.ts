@@ -11,8 +11,6 @@ export type ProductionSourceCollectionArgs = {
   dbFile?: string;
   sourceMaxRequests: number;
   sourcePerQueryLimit: number;
-  codexSessionDir?: string;
-  codexSessionMaxAgeHours?: number;
 };
 
 export type ProductionOnlineBaseArgs = ProductionSourceCollectionArgs & {
@@ -102,14 +100,6 @@ function parseCommonArg(argv: string[], index: number, args: Partial<ProductionO
     args.sourcePerQueryLimit = readBoundedPositiveInteger(argv, index + 1, "--source-per-query-limit", 10);
     return index + 1;
   }
-  if (arg === "--codex-session-dir") {
-    args.codexSessionDir = readValue(argv, index + 1, "--codex-session-dir");
-    return index + 1;
-  }
-  if (arg === "--codex-session-max-age-hours") {
-    args.codexSessionMaxAgeHours = readPositiveInteger(argv, index + 1, "--codex-session-max-age-hours");
-    return index + 1;
-  }
   if (arg === "--lock-dir") {
     args.lockDir = readValue(argv, index + 1, "--lock-dir");
     return index + 1;
@@ -139,8 +129,6 @@ function finalizeRunOnceArgs(args: Partial<ProductionOnlineRunOnceArgs>): Produc
     dbFile: args.dbFile,
     sourceMaxRequests: args.sourceMaxRequests ?? 30,
     sourcePerQueryLimit: args.sourcePerQueryLimit ?? 5,
-    codexSessionDir: args.codexSessionDir,
-    codexSessionMaxAgeHours: args.codexSessionMaxAgeHours,
     lockDir: args.lockDir,
     lockTtlSeconds: args.lockTtlSeconds ?? defaultOnlineOperationLockTtlSeconds,
     lockWaitTimeoutSeconds: args.lockWaitTimeoutSeconds,

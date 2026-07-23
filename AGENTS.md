@@ -38,7 +38,7 @@ PostFoundry production drafting uses the Codex CLI runtime available in the curr
 
 Use `just local-codex-version` and `just local-codex-status` for local checks. `just debug-online-codex-smoke` performs a real Codex model call and is manual-only. Production draft generation also calls `codex exec`; default tests and Close Gate must use fake/offline runners rather than real Codex calls.
 
-Production Codex drafting must reuse one Codex CLI session per account by default for both once and loop entrypoints. PostFoundry may store local session metadata with account key, Codex thread id, and timestamp, but must not store prompt plaintext, source materials, drafts, or secrets in that session metadata. Session ids do not expire by default; age-based reset is opt-in through `--codex-session-max-age-hours`. `just local-codex-reset-session --account ...` is the supported immediate reset path when an account needs a fresh Codex conversation.
+Production and debug drafting must use a fresh `codex exec --ephemeral` invocation every time. PostFoundry must not resume Codex threads, persist thread ids, read or write session metadata, or expose session directory, age, and reset controls. Stable editorial behavior comes from the complete account prompt and current-run inputs, not hidden conversation history.
 
 `prod-online-run-once` may accept a one-time operator prompt for a single manual run. Treat it as temporary context for source collection and drafting, not as persistent account strategy. Do not add one-time prompt support to the loop entrypoint.
 

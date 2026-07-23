@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import accountsExample from "./fixtures/accounts";
 import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
 import { createAccountConfigSnapshot, parseAccountRegistryConfig, resolveAccountRef, type AccountConfig, type AccountRegistry } from "../src/lib/accounts/registry";
+import { ApiError } from "../src/lib/api/errors";
 import { loadRecentPublishedPosts } from "../src/lib/context/recent-published-posts";
 import { createProductionOperationExecutor } from "../src/lib/orchestration/production-operation-executor";
 import { buildResearchPreviewReport, runResearchDraftCore } from "../src/lib/orchestration/research-draft-core";
@@ -19,7 +20,7 @@ import { RuntimeRepository } from "../src/lib/storage/repositories";
 import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
 
 const now = "2026-06-24T04:00:00.000Z";
-const promptText = "账号方向：AI、open_source、frontier_tech。\n发帖原则：自然、具体、可复盘。";
+const promptText = "账号定位：中文技术新闻。\n写作规则：事实优先、信息密集、判断克制。";
 
 describe("production v0 operation loop", () => {
   it("runs source, topic, context, LLM draft, policy, and X auto-post through one production trace", async () => {
@@ -398,6 +399,69 @@ describe("production v0 operation loop", () => {
     }
   });
 
+  it("notifies immediate auth incidents and only the third repeated provider failure", async () => {
+    const db = openMigratedTestDb();
+    try {
+      const repo = new RuntimeRepository(db);
+      const registry = registryWithRealPostingEnabled("zh-tech");
+      const notifier = fakeNotifier();
+      const failure = { code: "network_error" as const, provider: "twitterapi.io" as const, stage: "search" };
+      const provider: PublicXDataProvider = {
+        searchPosts: async () => { throw new ApiError({ ...failure, message: "offline provider failure" }); },
+        getPostById: async () => undefined
+      };
+      const operation = createProductionOperationExecutor({
+        repo,
+        registry,
+        accountKey: "zh-tech",
+        publicXProvider: provider,
+        draftGenerator: fakeDraftGenerator(naturalDraftOutput("unused")),
+        autoPoster: fakeAutoPoster(),
+        notificationSender: notifier,
+        loadPrompt: () => initialPrompt("zh-tech"),
+        maxQueries: 1
+      });
+
+      for (let index = 1; index <= 3; index += 1) {
+        await expect(operation({
+          accountKey: "zh-tech",
+          traceId: `trace-persistent-provider-${index}`,
+          entrypoint: "prod-online-run-once",
+          startedAt: now
+        })).rejects.toMatchObject(failure);
+      }
+      expect(notifier.messages).toHaveLength(1);
+      expect(notifier.messages[0].text).toContain("persistent_provider_failure");
+
+      const authOperation = createProductionOperationExecutor({
+        repo,
+        registry,
+        accountKey: "zh-tech",
+        publicXProvider: {
+          searchPosts: async () => {
+            throw new ApiError({ code: "unauthorized", provider: "twitterapi.io", stage: "search", message: "offline auth failure" });
+          },
+          getPostById: async () => undefined
+        },
+        draftGenerator: fakeDraftGenerator(naturalDraftOutput("unused-auth")),
+        autoPoster: fakeAutoPoster(),
+        notificationSender: notifier,
+        loadPrompt: () => initialPrompt("zh-tech"),
+        maxQueries: 1
+      });
+      await expect(authOperation({
+        accountKey: "zh-tech",
+        traceId: "trace-provider-auth",
+        entrypoint: "prod-online-run-once",
+        startedAt: now
+      })).rejects.toMatchObject({ code: "unauthorized" });
+      expect(notifier.messages).toHaveLength(2);
+      expect(notifier.messages[1].text).toContain("provider_auth_invalid");
+    } finally {
+      db.close();
+    }
+  });
+
   it("stops formatted drafts at the draft gate before policy and final providers", async () => {
     const dir = await tempDir();
     const db = openMigratedTestDb();
@@ -744,7 +808,7 @@ function fakePublicXProvider(options: { readback?: "confirmed" | "missing" | "fa
       const posts = [
         {
           id: "tweet-ai-1",
-          text: "AI operators are turning judgment into reusable workflow context.",
+          text: "Northstar released CodeKit 3.0 and published a 90-day plugin migration window.",
           authorId: "author-ai-1",
           authorHandle: "ai_builder",
           createdAt: "2026-06-24T03:50:00.000Z",
@@ -867,7 +931,7 @@ function fakeNotifier(): { messages: TelegramSendMessageInput[]; sendMessage(inp
 function naturalDraftOutput(draftId: string) {
   return {
     draft_id: draftId,
-    post_text: "AI 产品能不能长期有用，常常取决于它有没有把一次判断变成下一次可以复用的流程。",
+    post_text: "Northstar 发布 CodeKit 3.0，旧插件 API 将在 90 天后移除。现有插件需要安排迁移。",
     verification_urls: [],
     topic_tags: ["AI"],
     evidence_ids: ["public-x:tweet-ai-1"],

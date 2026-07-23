@@ -29,6 +29,12 @@ test-offline-accounts: _node-for-vitest
 test-offline-account-prompt: _node-for-vitest
     bun run test:account-prompt-offline
 
+test-offline-prompt-corpus: _node-for-vitest
+    bun run test:prompt-corpus-offline
+
+test-offline-milestone-current-docs: _node-for-vitest
+    bun run test:milestone-current-docs-offline
+
 test-offline-ai-posting-pipeline: _node-for-vitest
     bun run test:ai-posting-pipeline-offline
 

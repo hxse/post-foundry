@@ -10,6 +10,8 @@
     "test:api-offline": "vitest run tests/api-offline.test.ts",
     "test:accounts-offline": "vitest run tests/accounts-offline.test.ts",
     "test:account-prompt-offline": "vitest run tests/account-prompt-offline.test.ts",
+    "test:prompt-corpus-offline": "vitest run tests/prompt-corpus-offline.test.ts",
+    "test:milestone-current-docs-offline": "vitest run tests/milestone-current-docs-offline.test.ts",
     "test:ai-posting-pipeline-offline": "vitest run tests/ai-posting-pipeline-offline.test.ts",
     "test:audit-offline": "vitest run tests/audit-ledger-offline.test.ts",
     "test:selective-notification-offline": "vitest run tests/selective-notification-offline.test.ts",

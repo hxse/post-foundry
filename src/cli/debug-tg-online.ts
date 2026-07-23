@@ -50,7 +50,7 @@ async function main(): Promise<void> {
     disableWebPagePreview: true
   });
   console.log(`telegram sendMessage: ok, message_id=${sent.messageId}`);
-  console.log("manual_confirmation: please confirm the notification appeared in the Telegram channel");
+  console.log("connectivity_check: verify the notification appeared in the Telegram channel");
 }
 
 function parseArgs(argv: string[]): CliArgs {

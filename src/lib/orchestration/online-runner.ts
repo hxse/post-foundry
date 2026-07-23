@@ -326,17 +326,6 @@ export async function acquireAccountOperationLock(input: AcquireAccountOperation
   }
 }
 
-export function createSkippedOnlineOperationExecutor(reason: string): OnlineOperationExecutor {
-  const message = parseNonEmpty(reason, "reason");
-  return async () => ({
-    outcome: "skipped",
-    finalAction: "not_wired",
-    summary: {
-      reason: message
-    }
-  });
-}
-
 export function parseSleepUtcWindow(value: string): SleepWindow {
   const [start, end, extra] = value.split("-");
   if (!start || !end || extra !== undefined) {

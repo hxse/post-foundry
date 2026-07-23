@@ -87,7 +87,7 @@ describe("telegram notification connectivity harness", () => {
     });
     await expect(
       notifier.sendMessage({
-        text: "把复杂的事情记录下来，才有机会让判断慢慢变好。"
+        text: "连接状态正常时，这条通知应只出现一次。"
       })
     ).resolves.toEqual({
       messageId: 1001,
@@ -98,7 +98,7 @@ describe("telegram notification connectivity harness", () => {
     expect(seen[1].input).toBe("https://api.telegram.org/bot123456:example-token/sendMessage");
     expect(JSON.parse(String(seen[1].init?.body))).toEqual({
       chat_id: "@example_channel",
-      text: "把复杂的事情记录下来，才有机会让判断慢慢变好。",
+      text: "连接状态正常时，这条通知应只出现一次。",
       disable_web_page_preview: true
     });
   });
@@ -132,7 +132,7 @@ describe("telegram notification connectivity harness", () => {
   it("blocks obvious smoke/debug notification text", () => {
     expect(findTelegramNotificationTextViolation("PostFoundry .006 smoke test")).toMatch(/smoke/);
     expect(findTelegramNotificationTextViolation("task 20260622A.006 debug")).toMatch(/smoke/);
-    expect(findTelegramNotificationTextViolation("把复杂的事情记录下来，才有机会让判断慢慢变好。")).toBeUndefined();
+    expect(findTelegramNotificationTextViolation("连接状态正常时，这条通知应只出现一次。")).toBeUndefined();
   });
 
   it("redacts bot token style secrets", () => {

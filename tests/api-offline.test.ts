@@ -261,8 +261,10 @@ describe("api offline contract", () => {
     expect(calls).toBe(0);
   });
 
-  it("allows natural real debug post text", () => {
-    expect(findRealDebugPostTextViolation("越是急着抵达，越要记得看清脚下的路。")).toBeUndefined();
+  it("allows evidence-backed real post text, including legitimate benchmark language", () => {
+    expect(
+      findRealDebugPostTextViolation("Northstar 发布 CodeKit 3.0，官方测试中冷启动从 1.8 秒降到 0.9 秒。")
+    ).toBeUndefined();
   });
 
   it("blocks obvious test/debug real post text", () => {

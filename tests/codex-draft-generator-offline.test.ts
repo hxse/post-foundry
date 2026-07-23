@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -15,10 +15,10 @@ import {
 import type { ProgressEvent } from "../src/lib/progress";
 
 const now = "2026-06-24T04:00:00.000Z";
-const promptText = "账号方向：AI、open_source。\n发帖原则：自然、具体、可复盘。";
+const promptText = "账号定位：中文技术新闻。\n写作规则：事实优先、信息密集、判断克制。";
 const draftOutput = {
   draft_id: "draft-codex-1",
-  post_text: "AI 工具真正有价值的地方，是把一次判断变成下一次能复用的流程。",
+  post_text: "Northstar 发布 CodeKit 3.0，官方测试中冷启动从 1.8 秒降到 0.9 秒。旧插件 API 将在 90 天后移除，现有插件需要安排迁移。",
   verification_urls: [],
   topic_tags: ["AI"],
   evidence_ids: ["public-x:tweet-ai-1"],
@@ -74,7 +74,7 @@ describe("Codex CLI draft generator", () => {
     expect(invocations[0].args).not.toContain("resume");
     expect(invocations[0].stdin).toContain("Never open x.com");
     expect(invocations[0].stdin).toContain("non-X web search");
-    expect(invocations[0].stdin).toContain("账号方向：AI、open_source。");
+    expect(invocations[0].stdin).toContain("账号定位：中文技术新闻。");
     expect(invocations[0].stdin).toContain("public-x:tweet-ai-1");
     expect(invocations[0].stdin).toContain("recent_published_posts");
     expect(invocations[0].stdin).toContain("上一条已经写过 agent 工作流");
@@ -101,14 +101,10 @@ describe("Codex CLI draft generator", () => {
     expect(JSON.stringify(progress)).not.toContain("thread");
   });
 
-  it("keeps repeated and concurrent account calls independent and leaves legacy session files untouched", async () => {
+  it("keeps repeated and concurrent account calls independent", async () => {
     const root = await tempDir();
-    const legacyDir = join(root, "data", "codex-sessions");
-    const legacyPath = join(legacyDir, "legacy.json");
     const invocations: CodexExecInvocation[] = [];
     try {
-      await mkdir(legacyDir, { recursive: true });
-      await writeFile(legacyPath, "{\"threadId\":\"must-not-be-read\"}\n", "utf8");
       const generator = new CodexCliDraftGenerator({
         command: "codex-test",
         cwd: root,
@@ -128,8 +124,6 @@ describe("Codex CLI draft generator", () => {
       expect(invocations.every((invocation) => invocation.args.includes("--ephemeral"))).toBe(true);
       expect(invocations.every((invocation) => !invocation.args.includes("resume"))).toBe(true);
       expect(invocations.every((invocation) => !invocation.args.some((arg) => arg.startsWith("historical-thread-")))).toBe(true);
-      await expect(readFile(legacyPath, "utf8")).resolves.toBe("{\"threadId\":\"must-not-be-read\"}\n");
-      await expect(readdir(legacyDir)).resolves.toEqual(["legacy.json"]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -541,7 +541,7 @@ function findStiltedPostTextViolation(text: string): string | undefined {
   ];
   const reportTemplateHits = reportTemplatePatterns.filter((pattern) => pattern.test(normalized)).length;
   if (reportTemplateHits > 0) {
-    return "external X post_text sounds like a report or consulting summary; rewrite as a shorter human observation";
+    return "external X post_text sounds like a report or consulting summary; rewrite as concise evidence-backed news text";
   }
 
   const formalTerms = [

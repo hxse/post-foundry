@@ -21,14 +21,14 @@ import { RuntimeRepository } from "../src/lib/storage/repositories";
 import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
 
 const now = "2026-06-23T06:00:00.000Z";
-const promptText = "SECRET ACCOUNT PROMPT: 关注 AI 产品化、开源工具和长期主义表达。";
+const promptText = "SECRET ACCOUNT PROMPT: 事实优先、信息密集、判断克制。";
 
 describe("source ingestion baseline", () => {
   it("builds source context for one account and converts it to a draft input package", () => {
     const account = accountByKey("zh-tech");
     const sourceContext = buildSourceContext({
       account,
-      topic: aiWorkflowTopic(),
+      topic: agentWorkflowReleaseTopic(),
       materials: sourceMaterials(account),
       recentPublishedPosts: recentPublishedPosts(account),
       collectedAt: now,
@@ -65,7 +65,7 @@ describe("source ingestion baseline", () => {
     expectLocalError(() =>
       buildSourceContext({
         account: zh,
-        topic: aiWorkflowTopic(),
+        topic: agentWorkflowReleaseTopic(),
         materials: [
           {
             ...sourceMaterials(zh)[0],
@@ -80,7 +80,7 @@ describe("source ingestion baseline", () => {
     expectLocalError(() =>
       buildSourceContext({
         account: zh,
-        topic: aiWorkflowTopic(),
+        topic: agentWorkflowReleaseTopic(),
         materials: [sourceMaterials(zh)[0]],
         recentPublishedPosts: [
           {
@@ -100,7 +100,7 @@ describe("source ingestion baseline", () => {
     expectLocalError(() =>
       buildSourceContext({
         account,
-        topic: aiWorkflowTopic(),
+        topic: agentWorkflowReleaseTopic(),
         materials: [material, material],
         recentPublishedPosts: recentPublishedPosts(account),
         collectedAt: now
@@ -110,7 +110,7 @@ describe("source ingestion baseline", () => {
     expectLocalError(() =>
       buildSourceContext({
         account,
-        topic: aiWorkflowTopic(),
+        topic: agentWorkflowReleaseTopic(),
         materials: [sourceMaterials(account).find((candidate) => candidate.id === "material-excluded-politics") as SourceMaterialInput],
         recentPublishedPosts: recentPublishedPosts(account),
         collectedAt: now
@@ -124,7 +124,7 @@ describe("source ingestion baseline", () => {
       expectLocalError(() =>
         buildSourceContext({
           account,
-          topic: aiWorkflowTopic(),
+          topic: agentWorkflowReleaseTopic(),
           materials: sourceMaterials(account),
           recentPublishedPosts: recentPublishedPosts(account),
           collectedAt: now,
@@ -137,7 +137,7 @@ describe("source ingestion baseline", () => {
       expectLocalError(() =>
         buildSourceContext({
           account,
-          topic: aiWorkflowTopic(),
+          topic: agentWorkflowReleaseTopic(),
           materials: sourceMaterials(account),
           recentPublishedPosts: recentPublishedPosts(account),
           collectedAt: now,
@@ -153,7 +153,7 @@ describe("source ingestion baseline", () => {
       const { repo, account } = seedAccounts(db);
       const sourceContext = buildSourceContext({
         account,
-        topic: aiWorkflowTopic(),
+        topic: agentWorkflowReleaseTopic(),
         materials: sourceMaterials(account),
         recentPublishedPosts: recentPublishedPosts(account),
         collectedAt: now,
@@ -203,7 +203,7 @@ describe("source ingestion baseline", () => {
       const { repo, account } = seedAccounts(db);
       const sourceContext = buildSourceContext({
         account,
-        topic: aiWorkflowTopic(),
+        topic: agentWorkflowReleaseTopic(),
         materials: sourceMaterials(account),
         recentPublishedPosts: recentPublishedPosts(account),
         collectedAt: now,
@@ -278,12 +278,12 @@ function initialPrompt(accountKey: string): EditorialPrompt {
   };
 }
 
-function aiWorkflowTopic() {
+function agentWorkflowReleaseTopic() {
   return {
-    id: "topic-ai-workflow-context",
-    label: "AI workflow context",
-    reason: "近期高赞帖和资料都在讨论 agent 如何把经验沉淀到工作流。",
-    keywords: ["AI", "workflow", "context"]
+    id: "topic-agent-workflow-release",
+    label: "AI agent workflow release",
+    reason: "官方资料确认新版本、支持范围和迁移期限。",
+    keywords: ["AI", "workflow", "release"]
   };
 }
 
@@ -294,12 +294,12 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
       accountUuid: account.account_uuid,
       sourceType: "web_page",
       provider: "manual_fixture",
-      sourceRef: "article:ai-workflow-context",
-      sourceUrl: "https://example.com/ai-workflow-context",
-      title: "AI workflow context article",
-      summary: "文章重新核验了 agent 产品为什么需要把判断过程沉淀到工作流。",
+      sourceRef: "release:agent-workflow-2",
+      sourceUrl: "https://example.com/agent-workflow-2",
+      title: "Agent Workflow 2.0 migration notes",
+      summary: "官方迁移说明确认旧插件接口将在 90 天后移除。",
       capturedAt: "2026-06-23T05:45:00.000Z",
-      topicTags: ["AI", "workflow"]
+      topicTags: ["AI", "workflow", "release"]
     },
     {
       id: "material-hot-x-1",
@@ -307,10 +307,10 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
       sourceType: "public_x_post",
       provider: "twitterapi.io",
       sourceRef: "tweet:hot-ai-workflow",
-      title: "High engagement X post about AI workflows",
-      text: "AI workflow context is becoming a visible topic among builders.",
+      title: "Agent Workflow 2.0 release",
+      text: "Northstar released Agent Workflow 2.0 with support for three code hosting platforms.",
       capturedAt: "2026-06-23T05:50:00.000Z",
-      topicTags: ["AI", "workflow"],
+      topicTags: ["AI", "workflow", "release"],
       authorHandle: "example_author",
       engagement: {
         likeCount: 800,
@@ -338,19 +338,19 @@ function recentPublishedPosts(account: AccountConfig): RecentPublishedPostInput[
     {
       id: "recent-1",
       accountUuid: account.account_uuid,
-      text: "AI 工具真正的价值，是把重复劳动变成可以复用的判断。",
+      text: "Lumen 发布 Voice Mini，模型包为 420 MB，首批支持普通话和英语。",
       publishedAt: "2026-06-22T10:00:00.000Z",
     },
     {
       id: "recent-2",
       accountUuid: account.account_uuid,
-      text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
+      text: "AtlasDB 2.4 默认启用新存储格式，旧版本无法直接读取。",
       publishedAt: "2026-06-22T16:00:00.000Z",
     },
     {
       id: "recent-3",
       accountUuid: account.account_uuid,
-      text: "越是想让系统自动化，越要先把人工判断写清楚。",
+      text: "CloudForge 下月把计费单位从请求次数改成计算时间。",
       publishedAt: "2026-06-21T16:00:00.000Z",
     }
   ];

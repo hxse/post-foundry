@@ -29,7 +29,7 @@ import { RuntimeRepository } from "../src/lib/storage/repositories";
 import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
 
 const now = "2026-06-24T01:00:00.000Z";
-const promptText = "SECRET ACCOUNT PROMPT: 关注 AI 产品化、开源工具和长期主义表达。";
+const promptText = "SECRET ACCOUNT PROMPT: 事实优先、信息密集、判断克制。";
 
 describe("LLM draft adapter boundary", () => {
   it("builds a prompt-safe request and parses offline fixture draft output", async () => {
@@ -219,9 +219,9 @@ function buildInputPackage(): {
       prompt: initialPrompt(account.account_key),
       topic: {
         id: "topic-ai-agent-workflow",
-        label: "AI agent workflow",
-        reason: "近期资料都在讨论 agent 工作流如何沉淀判断。",
-        keywords: ["AI", "agent_workflow"]
+        label: "Northstar Agent 2.0 release",
+        reason: "官方发布资料给出了新版本、支持范围和迁移期限。",
+        keywords: ["AI", "agent_release"]
       },
       materials: draftMaterials(),
       recentPublishedPosts: recentPublishedPosts()
@@ -295,8 +295,8 @@ function draftMaterials(): DraftEvidenceMaterial[] {
       sourceType: "public_x_post",
       provider: "twitterapi.io",
       sourceRef: "tweet:ai-agent-workflow",
-      title: "High engagement post about AI agent workflows",
-      summary: "一条高赞帖讨论 agent 产品需要把上下文和判断沉淀到工作流。",
+      title: "Northstar Agent 2.0 release",
+      summary: "Northstar 发布 Agent 2.0，并公布新版本支持范围。",
       capturedAt: "2026-06-24T00:45:00.000Z"
     },
     {
@@ -305,8 +305,8 @@ function draftMaterials(): DraftEvidenceMaterial[] {
       provider: "web_news_fixture",
       sourceRef: "article:ai-agent-workflow",
       sourceUrl: "https://example.com/ai-agent-workflow",
-      title: "AI agent workflow article",
-      summary: "文章解释 agent workflows 为什么需要 durable context and replayable decisions。",
+      title: "Northstar Agent 2.0 migration notes",
+      summary: "官方迁移说明确认旧插件接口将在 90 天后移除。",
       capturedAt: "2026-06-24T00:50:00.000Z"
     }
   ];
@@ -316,7 +316,7 @@ function recentPublishedPosts(): RecentPublishedPost[] {
   return [
     {
       id: "recent-post-1",
-      text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
+      text: "AtlasDB 2.4 默认启用新存储格式，旧版本无法直接读取。",
       publishedAt: "2026-06-23T16:00:00.000Z",
     }
   ];
@@ -348,7 +348,7 @@ function fakeProvider(output: unknown): OfflineDraftLlmProvider & {
 function validDraftOutput(draftId: string) {
   return {
     draft_id: draftId,
-    post_text: "AI 产品能不能长期有用，常常取决于它有没有把一次判断变成下一次可以复用的流程。",
+    post_text: "Northstar 发布 Agent 2.0，首批支持三种代码托管平台。旧插件接口将在 90 天后移除。",
     topic_tags: ["AI", "agent_workflow"],
     evidence_ids: ["material-ai-agent-x"],
     internal_notes: "offline fixture response"

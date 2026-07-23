@@ -90,7 +90,7 @@ describe("online operation runner baseline", () => {
         enableHeartbeat: false,
         operation: async () => {
           secondStarted = true;
-          return { outcome: "skipped", finalAction: "defer" };
+          return { outcome: "skipped", finalAction: "production_skip" };
         }
       });
 
@@ -194,7 +194,7 @@ describe("online operation runner baseline", () => {
         enableHeartbeat: false,
         operation: async (context) => {
           traceIds.push(context.traceId);
-          return { outcome: "skipped", finalAction: "defer" };
+          return { outcome: "skipped", finalAction: "production_skip" };
         }
       });
 
@@ -222,7 +222,7 @@ describe("online operation runner baseline", () => {
         intervalSeconds: 300,
         maxIterations: 1,
         enableHeartbeat: false,
-        operation: async () => ({ outcome: "skipped", finalAction: "defer" })
+        operation: async () => ({ outcome: "skipped", finalAction: "production_skip" })
       });
 
       expect(result.iterations).toBe(1);
@@ -237,7 +237,7 @@ describe("online operation runner baseline", () => {
       runOnlineOperationLoop({
         accountKey: "zh-tech",
         intervalSeconds: 299,
-        operation: async () => ({ outcome: "skipped", finalAction: "defer" })
+        operation: async () => ({ outcome: "skipped", finalAction: "production_skip" })
       })
     ).rejects.toMatchObject({
       provider: "local",

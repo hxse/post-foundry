@@ -177,15 +177,17 @@ function validateReferenceCorpus(qualifiedSection: string, rejectedSection: stri
       throw promptError("invalid_request", "automatic-post reference examples must not contain URLs");
     }
   }
-  requireCoverage(automaticExamples, "类别", qualifiedExampleCategories);
+  requireCoverage(automaticExamples, "类别", qualifiedExampleCategories, 2);
 
   for (const block of manualCandidates) {
-    requireFields(block.body, ["输入事实", "候选输出", "链接核验", "下游结果"]);
-    const linkVerification = readField(block.body, "链接核验");
+    requireFields(block.body, ["输入事实", "已核验 URL", "合格输出", "下游结果", "编辑说明"]);
+    const verifiedUrls = findUrls(readField(block.body, "已核验 URL"));
+    const outputUrls = findUrls(readField(block.body, "合格输出"));
     const downstream = readField(block.body, "下游结果");
     if (
-      findUrls(readField(block.body, "候选输出")).length !== 1 ||
-      !linkVerification.includes("已核验") ||
+      verifiedUrls.length !== 1 ||
+      outputUrls.length !== 1 ||
+      verifiedUrls[0] !== outputUrls[0] ||
       !/\bskip\b/.test(downstream) ||
       !/\bmanual_publish_candidate\b/.test(downstream)
     ) {
@@ -225,10 +227,11 @@ function parseLevelThreeBlocks(section: string): Array<{ title: string; body: st
 function requireCoverage(
   blocks: Array<{ body: string }>,
   field: string,
-  requiredValues: readonly string[]
+  requiredValues: readonly string[],
+  minimum = 1
 ): void {
-  const values = new Set(blocks.map((block) => readField(block.body, field)));
-  if (requiredValues.some((value) => !values.has(value))) {
+  const values = blocks.map((block) => readField(block.body, field));
+  if (requiredValues.some((value) => values.filter((candidate) => candidate === value).length < minimum)) {
     throw promptError("invalid_request", "editorial prompt reference corpus does not cover all required categories");
   }
 }

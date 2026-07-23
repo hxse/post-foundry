@@ -99,10 +99,12 @@ describe("editorial prompt loading", () => {
       await writeFileSecrets(secretsPath);
       const cases = [
         validPrompt().replace(/^### 示例 12[\s\S]*?(?=^### 人工发帖候选 1)/m, ""),
+        validPrompt().replace("类别：市场数据", "类别：产品发布"),
         validPrompt().replaceAll("类别：市场数据", "类别：产品发布"),
         validPrompt().replace("合格输出：第 1 条更新已经发布。", "合格输出：https://example.com/auto"),
-        validPrompt().replace("链接核验：已核验，且来自输入事实。", "链接核验：来源不明。"),
+        validPrompt().replace("已核验 URL：https://example.com/source-1", "已核验 URL：https://example.com/other"),
         validPrompt().replace("下游结果：skip + manual_publish_candidate", "下游结果：auto_post"),
+        validPrompt().replace("编辑说明：链接需要读者直接访问。", ""),
         validPrompt().replace(/^### 反例 6[\s\S]*$/m, "")
       ];
 
@@ -144,9 +146,10 @@ function validPrompt(seeds = ["OpenAI API", "open source AI agent"]): string {
   const manualCandidates = Array.from({ length: 2 }, (_, index) => [
     `### 人工发帖候选 ${index + 1}`,
     `输入事实：第 ${index + 1} 个原始来源已经核验。`,
-    `候选输出：原始材料值得直接阅读 https://example.com/source-${index + 1}`,
-    "链接核验：已核验，且来自输入事实。",
-    "下游结果：skip + manual_publish_candidate"
+    `已核验 URL：https://example.com/source-${index + 1}`,
+    `合格输出：原始材料值得直接阅读 https://example.com/source-${index + 1}`,
+    "下游结果：skip + manual_publish_candidate",
+    "编辑说明：链接需要读者直接访问。"
   ].join("\n"));
   const rejectedExamples = rejectedCategories.map((category, index) => [
     `### 反例 ${index + 1}`,

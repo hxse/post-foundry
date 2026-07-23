@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createAccountConfigSnapshot, resolveAccountRef, type AccountConfig, type AccountRegistry } from "../accounts/registry";
 import type { EditorialPrompt } from "../accounts/account-prompt";
-import { ApiError } from "../api/errors";
+import { ApiError, isApiError } from "../api/errors";
 import { loadRecentPublishedPosts } from "../context/recent-published-posts";
 import type { PublicXSourceCollectionResult } from "../context/source-collection";
 import type { SourceContextPackage } from "../context/source-ingestion";
@@ -79,7 +79,18 @@ export type ProductionOperationFinalAction =
   | { kind: "production_skip"; actionId: string; reason: AutonomousSkipReason; stage: "source" | "topic" | "draft" | "policy"; notificationDelivery?: SelectiveNotificationDelivery };
 
 export function createProductionOperationExecutor(input: ProductionOperationExecutorInput): OnlineOperationExecutor {
-  return async (context) => runProductionOperation(input, context);
+  return async (context) => {
+    try {
+      return await runProductionOperation(input, context);
+    } catch (error) {
+      try {
+        await notifyProductionFailure(input, context, error);
+      } catch {
+        reportProgress(input.onProgress, "production_operation.failure_notification.failed");
+      }
+      throw error;
+    }
+  };
 }
 
 async function runProductionOperation(
@@ -269,6 +280,42 @@ async function executeProductionFinalAction(input: {
     })
     : undefined;
   return { kind: "production_skip", actionId: input.actionId, stage: input.decision.stage, reason: input.decision.reason, notificationDelivery: delivery };
+}
+
+async function notifyProductionFailure(
+  input: ProductionOperationExecutorInput,
+  context: OnlineOperationContext,
+  error: unknown
+): Promise<void> {
+  if (!isApiError(error) || error.provider === "local" || error.provider === "telegram") return;
+  const authFailure = ["missing_credentials", "unauthorized", "forbidden"].includes(error.code);
+  const persistentFailure = ["rate_limited", "network_error", "provider_error", "provider_schema_drift", "x_api_error", "x_schema_drift"].includes(error.code);
+  if (!authFailure && !persistentFailure) return;
+  const { account } = resolveAccountRef(input.registry, { accountKey: input.accountKey });
+  const runIds = new Set(input.repo.listAiRunsForAccount(account.account_uuid).map((run) => run.id));
+  const ids = idsFor(context.traceId);
+  const aiRunId = [ids.draftRunId, ids.sourceCollectionRunId].find((id) => runIds.has(id));
+  if (!aiRunId) return;
+  const incident = authFailure ? "provider_auth_invalid" as const : "persistent_provider_failure" as const;
+  const fingerprint = sha256([account.account_uuid, incident, error.provider, error.stage].join("\n"));
+  await deliverSelectiveNotification({
+    repo: input.repo,
+    sender: input.notificationSender,
+    config: account.notifications.telegram,
+    intent: {
+      kind: "operator_incident",
+      accountKey: account.account_key,
+      fingerprint,
+      incident,
+      summary: `${error.provider} ${error.stage} failed with ${error.code}`
+    },
+    accountUuid: account.account_uuid,
+    aiRunId,
+    actionId: `${context.traceId}:incident-notification-action`,
+    auditEventId: `${context.traceId}:incident-notification-event`,
+    traceId: context.traceId,
+    now: context.startedAt
+  });
 }
 
 async function createXPostWithLedger(input: {

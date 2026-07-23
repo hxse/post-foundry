@@ -25,7 +25,7 @@ import { RuntimeRepository } from "../src/lib/storage/repositories";
 import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
 
 const now = "2026-06-23T05:00:00.000Z";
-const promptText = "SECRET ACCOUNT PROMPT: 关注 AI 产品化、开源工具和长期主义表达。";
+const promptText = "SECRET ACCOUNT PROMPT: 事实优先、信息密集、判断克制。";
 
 describe("AI posting pipeline baseline", () => {
   it("builds an auditable draft input package without persisting prompt plaintext", () => {
@@ -95,7 +95,7 @@ describe("AI posting pipeline baseline", () => {
         inputPackage,
         output: {
           draft_id: "draft-frontier-tech",
-          post_text: "真正值得关注的前沿科技，不只是概念新，而是能不能把人的判断成本降下来。",
+          post_text: "Northstar 发布了 CodeKit 3.0，官方测试中冷启动从 1.8 秒降到 0.9 秒。",
           topic_tags: ["前沿科技", "AI"],
           evidence_ids: ["material-hot-post-1"]
         }
@@ -109,7 +109,7 @@ describe("AI posting pipeline baseline", () => {
       inputPackage,
       output: {
         draft_id: "draft-zh-1",
-        post_text: "很多 AI 产品真正的分水岭，不是模型名，而是它能不能把判断过程沉淀成下次还能复用的工作流。",
+        post_text: "Northstar 发布 CodeKit 3.0，官方测试中冷启动从 1.8 秒降到 0.9 秒。旧插件 API 将在 90 天后移除。",
         topic_tags: ["AI", "devtools"],
         evidence_ids: ["material-hot-post-1"],
         internal_notes: "内部记录可以结构化，但 post_text 必须自然。"
@@ -123,7 +123,7 @@ describe("AI posting pipeline baseline", () => {
     expect(gate.status).toBe("ready");
     expect(gate.status === "ready" ? gate.candidate : undefined).toEqual({
       id: "draft-zh-1",
-      text: "很多 AI 产品真正的分水岭，不是模型名，而是它能不能把判断过程沉淀成下次还能复用的工作流。",
+      text: "Northstar 发布 CodeKit 3.0，官方测试中冷启动从 1.8 秒降到 0.9 秒。旧插件 API 将在 90 天后移除。",
       verificationUrls: [],
       topicTags: ["AI", "devtools"],
       evidenceIds: ["material-hot-post-1"]
@@ -265,7 +265,7 @@ describe("AI posting pipeline baseline", () => {
       inputPackage,
       output: {
         draft_id: "draft-duplicate-1",
-        post_text: "AI 工具真正的价值，是把重复劳动变成可以复用的判断。",
+        post_text: "Lumen 发布 Voice Mini，模型包为 420 MB，首批支持普通话和英语。",
         topic_tags: ["AI"],
         evidence_ids: ["material-hot-post-1"]
       }
@@ -407,8 +407,8 @@ function buildDraftInputPackage(): {
       topic: {
         id: "topic-ai-workflow-context",
         label: "AI workflow context",
-        reason: "近期高赞帖和资料都在讨论 agent 如何把经验沉淀到工作流。",
-        keywords: ["AI", "workflow", "context"]
+        reason: "官方发布资料给出了 CodeKit 3.0 的性能数据和插件迁移期限。",
+        keywords: ["CodeKit", "release", "devtools"]
       },
       materials: draftMaterials(),
       recentPublishedPosts: recentPublishedPosts()
@@ -440,7 +440,7 @@ function naturalDraft(inputPackage: DraftRunInputPackage): AiPostingDraft {
     inputPackage,
     output: {
       draft_id: "draft-zh-record-1",
-      post_text: "AI 产品能不能长期有用，常常取决于它有没有把一次判断变成下一次可以复用的流程。",
+      post_text: "Northstar 发布 CodeKit 3.0，官方测试中冷启动从 1.8 秒降到 0.9 秒。旧插件 API 将在 90 天后移除。",
       topic_tags: ["AI", "devtools"],
       evidence_ids: ["material-hot-post-1"],
       internal_notes: "structured audit note"
@@ -455,18 +455,18 @@ function draftMaterials(): DraftEvidenceMaterial[] {
       sourceType: "public_x_post",
       provider: "twitterapi.io",
       sourceRef: "tweet:example-hot-post-1",
-      title: "High engagement post about AI workflow context",
-      summary: "一条高赞帖讨论 agent 产品需要把上下文和判断沉淀到工作流。",
+      title: "CodeKit 3.0 release",
+      summary: "Northstar 发布 CodeKit 3.0，并公布冷启动性能数据。",
       capturedAt: "2026-06-23T04:45:00.000Z"
     },
     {
       id: "material-news-1",
       sourceType: "web_page",
       provider: "manual_fixture",
-      sourceRef: "article:workflow-context-1",
-      sourceUrl: "https://example.com/ai-workflow-context",
-      title: "AI workflow context article",
-      summary: "文章从产品角度解释为什么记忆和可复盘的工作流比单次生成更重要。",
+      sourceRef: "release:codekit-3",
+      sourceUrl: "https://example.com/codekit-3",
+      title: "CodeKit 3.0 migration notes",
+      summary: "官方迁移说明确认旧插件 API 将在 90 天后移除。",
       capturedAt: "2026-06-23T04:50:00.000Z"
     }
   ];
@@ -476,12 +476,12 @@ function recentPublishedPosts(): RecentPublishedPost[] {
   return [
     {
       id: "recent-post-1",
-      text: "AI 工具真正的价值，是把重复劳动变成可以复用的判断。",
+      text: "Lumen 发布 Voice Mini，模型包为 420 MB，首批支持普通话和英语。",
       publishedAt: "2026-06-22T10:00:00.000Z",
     },
     {
       id: "recent-post-2",
-      text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
+      text: "AtlasDB 2.4 默认启用新存储格式，旧版本无法直接读取。",
       publishedAt: "2026-06-22T16:00:00.000Z",
     }
   ];

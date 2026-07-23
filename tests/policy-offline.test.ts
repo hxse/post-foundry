@@ -126,7 +126,7 @@ describe("autonomous publishing policy", () => {
 function candidate(patch: Partial<PostingCandidate> = {}): PostingCandidate {
   return {
     id: "candidate-1",
-    text: "AI 工具真正的价值，是把一次判断变成可复用的流程。",
+    text: "Northstar 发布 CodeKit 3.0，旧插件 API 将在 90 天后移除。",
     verificationUrls: [],
     topicTags: ["AI"],
     evidenceIds: ["evidence-1"],

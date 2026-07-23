@@ -3,7 +3,7 @@ import type { RuntimeRepository } from "../storage/repositories";
 
 export type SelectiveNotificationIntent =
   | { kind: "manual_publish_candidate"; accountKey: string; candidateId: string; fingerprint: string; postText: string; verifiedUrl: string; reason: "contains_verified_url" }
-  | { kind: "operator_incident"; accountKey: string; fingerprint: string; incident: "provider_auth_invalid" | "production_loop_terminated" | "persistent_provider_failure"; summary: string };
+  | { kind: "operator_incident"; accountKey: string; fingerprint: string; incident: "provider_auth_invalid" | "persistent_provider_failure"; summary: string };
 export type SelectiveNotificationConfig = { enabled: boolean; manual_candidate_daily_max: number; dedupe_hours: number; transient_failure_threshold: number };
 export type TelegramNotificationSender = { sendMessage(input: TelegramSendMessageInput): Promise<TelegramSentMessage> };
 export type SelectiveNotificationDelivery =

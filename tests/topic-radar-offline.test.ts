@@ -16,7 +16,7 @@ import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
 import { buildTopicRadar, recordTopicRadarSelection, type TopicRadarPackage } from "../src/lib/topics/topic-radar";
 
 const now = "2026-06-23T08:00:00.000Z";
-const promptText = "SECRET ACCOUNT PROMPT: 关注 AI 产品化、开源工具和长期主义表达。";
+const promptText = "SECRET ACCOUNT PROMPT: 事实优先、信息密集、判断克制。";
 
 describe("topic radar baseline", () => {
   it("selects an account-scoped topic and feeds source context", () => {
@@ -124,7 +124,7 @@ describe("topic radar baseline", () => {
         {
           id: "recent-duplicate-ai-agent",
           accountUuid: account.account_uuid,
-          text: "AI agent workflow is becoming a visible topic among builders because teams want repeatable judgement.",
+          text: "Northstar released Agent Workflow 2.0 with support for three code hosting platforms.",
           publishedAt: "2026-06-23T07:30:00.000Z",
         }
       ],
@@ -396,8 +396,8 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
       sourceType: "public_x_post",
       provider: "twitterapi.io",
       sourceRef: "tweet:ai-agent-workflow",
-      title: "High engagement X post about AI agent workflows",
-      text: "AI agent workflow is becoming a visible topic among builders because teams want repeatable judgement.",
+      title: "Northstar Agent Workflow 2.0 release",
+      text: "Northstar released Agent Workflow 2.0 with support for three code hosting platforms.",
       capturedAt: "2026-06-23T07:45:00.000Z",
       topicTags: ["AI", "agent_workflow"],
       authorHandle: "example_builder",
@@ -416,8 +416,8 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
       provider: "web_news_fixture",
       sourceRef: "article:ai-agent-workflow",
       sourceUrl: "https://example.com/ai-agent-workflow",
-      title: "AI agent workflow article",
-      summary: "A source that verifies why agent workflows need durable context and replayable decisions.",
+      title: "Northstar Agent Workflow 2.0 migration notes",
+      summary: "The official notes confirm that the old plugin API will be removed after 90 days.",
       capturedAt: "2026-06-23T07:40:00.000Z",
       topicTags: ["AI", "agent_workflow"]
     },
@@ -467,13 +467,13 @@ function recentPublishedPosts(account: AccountConfig): RecentPublishedPostInput[
     {
       id: "recent-1",
       accountUuid: account.account_uuid,
-      text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
+      text: "AtlasDB 2.4 默认启用新存储格式，旧版本无法直接读取。",
       publishedAt: "2026-06-22T16:00:00.000Z",
     },
     {
       id: "recent-2",
       accountUuid: account.account_uuid,
-      text: "越是想让系统自动化，越要先把人工判断写清楚。",
+      text: "CloudForge 下月把计费单位从请求次数改成计算时间。",
       publishedAt: "2026-06-22T10:00:00.000Z",
     }
   ];

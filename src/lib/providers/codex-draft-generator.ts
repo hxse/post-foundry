@@ -447,7 +447,7 @@ function buildDraftPrompt(input: ProductionDraftGenerationInput, enableSearch: b
       {
         requested_at: input.requestedAt,
         account: input.inputPackage.account,
-        initial_prompt: input.prompt.prompt,
+        editorial_prompt: input.prompt.prompt,
         topic: input.inputPackage.topic,
         materials: input.inputPackage.materials,
         recent_posts: input.inputPackage.recentPosts,

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { AccountInitialPrompt } from "../accounts/account-prompt";
+import type { EditorialPrompt } from "../accounts/account-prompt";
 import type { AccountConfig, AccountConfigSnapshot } from "../accounts/registry";
 import { ApiError } from "../api/errors";
 import { findRealDebugPostTextViolation } from "../api/real-post-text-policy";
@@ -47,9 +47,9 @@ export type DraftRunInputPackage = {
     style: AccountConfig["style"];
   };
   prompt: {
-    source: AccountInitialPrompt["source"];
+    source: EditorialPrompt["source"];
     promptSha256: string;
-    promptPath?: string;
+    promptPath: string;
   };
   topic: CandidateTopic;
   materials: DraftEvidenceMaterial[];
@@ -179,9 +179,9 @@ const writableDraftRunInputPackageSchema = z.object({
     })
   }),
   prompt: z.object({
-    source: z.enum(["inline", "file"]),
+    source: z.literal("file"),
     promptSha256: sha256Schema,
-    promptPath: nonEmptyStringSchema.optional()
+    promptPath: nonEmptyStringSchema
   }),
   topic: z.object({
     id: nonEmptyStringSchema,
@@ -216,7 +216,7 @@ export function createDraftRunInputPackage(input: {
   account: AccountConfig;
   configSnapshot: AccountConfigSnapshot;
   configSnapshotId?: string;
-  prompt: AccountInitialPrompt;
+  prompt: EditorialPrompt;
   topic: CandidateTopic;
   materials: DraftEvidenceMaterial[];
   recentPosts: RecentAccountPost[];
@@ -228,7 +228,7 @@ export function createDraftRunInputPackage(input: {
     throw pipelineError("config snapshot account_key differs from account");
   }
   if (input.prompt.accountKey !== input.account.account_key) {
-    throw pipelineError("initial prompt belongs to a different account_key");
+    throw pipelineError("editorial prompt belongs to a different account_key");
   }
 
   const parsedTopic = parseWithSchema(candidateTopicSchema, input.topic, "candidate topic is invalid");

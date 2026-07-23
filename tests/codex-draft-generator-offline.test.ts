@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { AccountInitialPrompt } from "../src/lib/accounts/account-prompt";
+import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
 import { isApiError } from "../src/lib/api/errors";
 import type { DraftRunInputPackage } from "../src/lib/drafts/ai-posting-pipeline";
 import {
@@ -340,8 +340,9 @@ function inputPackage(): DraftRunInputPackage {
       }
     },
     prompt: {
-      source: "inline",
-      promptSha256: sha256(promptText)
+      source: "file",
+      promptSha256: sha256(promptText),
+      promptPath: "secrets/prompts/test.md"
     },
     topic: {
       id: "topic-ai",
@@ -371,12 +372,14 @@ function inputPackage(): DraftRunInputPackage {
   };
 }
 
-function initialPrompt(): AccountInitialPrompt {
+function initialPrompt(): EditorialPrompt {
   return {
     accountKey: "zh-tech",
-    source: "inline",
+    source: "file",
     prompt: promptText,
-    promptSha256: sha256(promptText)
+    promptSha256: sha256(promptText),
+    promptPath: "secrets/prompts/test.md",
+    publicXSearchSeeds: ["AI"]
   };
 }
 

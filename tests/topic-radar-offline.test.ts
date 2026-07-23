@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import accountsExample from "./fixtures/accounts";
-import type { AccountInitialPrompt } from "../src/lib/accounts/account-prompt";
+import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
 import {
   createAccountConfigSnapshot,
   parseAccountRegistryConfig,
@@ -65,7 +65,7 @@ describe("topic radar baseline", () => {
     expect(context.materials.map((material) => material.id)).toContain("material-ai-agent-x");
   });
 
-  it("derives account-scoped topics from prompt when profile topics are empty", () => {
+  it("uses declared prompt search seeds when profile topics are empty", () => {
     const baseAccount = accountByKey("zh-tech");
     const account: AccountConfig = {
       ...baseAccount,
@@ -74,7 +74,11 @@ describe("topic radar baseline", () => {
         exclude: baseAccount.topics.exclude
       }
     };
-    const prompt = promptFromText("zh-tech", "账号方向：前沿科技、AI\n发帖原则：自然、具体、可复盘。");
+    const prompt = promptFromText(
+      "zh-tech",
+      "正文中的自由文本不应被扫描成 topic。",
+      ["前沿科技", "AI"]
+    );
 
     const radar = buildTopicRadar({
       account,
@@ -363,21 +367,25 @@ function accountSnapshot(accountKey: string) {
   });
 }
 
-function initialPrompt(accountKey: string): AccountInitialPrompt {
+function initialPrompt(accountKey: string): EditorialPrompt {
   return {
     accountKey,
-    source: "inline",
+    source: "file",
     prompt: promptText,
-    promptSha256: sha256(promptText)
+    promptSha256: sha256(promptText),
+    promptPath: "secrets/prompts/test.md",
+    publicXSearchSeeds: ["AI"]
   };
 }
 
-function promptFromText(accountKey: string, prompt: string): AccountInitialPrompt {
+function promptFromText(accountKey: string, prompt: string, publicXSearchSeeds = ["AI"]): EditorialPrompt {
   return {
     accountKey,
-    source: "inline",
+    source: "file",
     prompt,
-    promptSha256: sha256(prompt)
+    promptSha256: sha256(prompt),
+    promptPath: "secrets/prompts/test.md",
+    publicXSearchSeeds
   };
 }
 

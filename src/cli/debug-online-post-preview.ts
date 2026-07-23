@@ -1,4 +1,4 @@
-import { loadAccountInitialPrompt } from "../lib/accounts/account-prompt";
+import { loadEditorialPrompt } from "../lib/accounts/account-prompt";
 import { loadAccountRegistryFromSecretsFile } from "../lib/accounts/registry";
 import { isApiError } from "../lib/api/errors";
 import { redactSecrets } from "../lib/api/redaction";
@@ -18,7 +18,7 @@ async function main(): Promise<void> {
   printCliProgress({ event: "debug_online_post_preview.start", fields: { account: args.account } });
   let registry: Awaited<ReturnType<typeof loadAccountRegistryFromSecretsFile>>;
   let credentials: Awaited<ReturnType<typeof resolveAccountCredentials>>;
-  const loadPrompt = () => loadAccountInitialPrompt({ accountKey: args.account, secretsPath: args.secretsFile });
+  const loadPrompt = () => loadEditorialPrompt({ accountKey: args.account, secretsPath: args.secretsFile });
 
   try {
     printCliProgress({ event: "production_preflight.local_files.start", fields: { secrets_file: args.secretsFile } });
@@ -71,7 +71,6 @@ async function main(): Promise<void> {
         loadPrompt,
         maxQueries: args.sourceMaxRequests,
         perQueryLimit: args.sourcePerQueryLimit,
-        oneTimePrompt: args.oneTimePrompt,
         onProgress: printCliProgress
       })
     });

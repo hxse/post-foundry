@@ -1,5 +1,5 @@
 import { resolveAccountRef, type AccountRegistry } from "../accounts/registry";
-import type { AccountInitialPrompt } from "../accounts/account-prompt";
+import type { EditorialPrompt } from "../accounts/account-prompt";
 import { ApiError, isApiError, type ApiErrorCode } from "../api/errors";
 import { derivePublicXSearchQueriesFromPrompt } from "../context/source-queries";
 import { isPlaceholderSecretValue, type AccountCredentials, type TelegramNotificationCredentials } from "../api/secrets";
@@ -13,7 +13,7 @@ export type ProductionLocalPreflightInput = {
   accountCredentials: AccountCredentials;
   telegramCredentials: TelegramNotificationCredentials;
   checkCodexRuntime: () => Promise<CodexCliRuntimeCheck> | CodexCliRuntimeCheck;
-  loadPrompt: () => Promise<AccountInitialPrompt> | AccountInitialPrompt;
+  loadPrompt: () => Promise<EditorialPrompt> | EditorialPrompt;
   onProgress?: ProgressReporter;
 };
 
@@ -112,8 +112,7 @@ export async function runProductionLocalPreflight(input: ProductionLocalPrefligh
     throw preflightError(failures);
   }
 
-
-  let prompt: AccountInitialPrompt;
+  let prompt: EditorialPrompt;
   try {
     reportProgress(input.onProgress, "production_preflight.prompt.start", { account: input.accountKey });
     prompt = await input.loadPrompt();
@@ -122,10 +121,15 @@ export async function runProductionLocalPreflight(input: ProductionLocalPrefligh
     throw normalizeProductionPreflightError(error);
   }
   addCheck(checks, failures, {
-    key: "initial_prompt",
-    passed: prompt.accountKey === input.accountKey && isUsable(prompt.prompt) && /^[a-f0-9]{64}$/.test(prompt.promptSha256),
+    key: "editorial_prompt",
+    passed:
+      prompt.accountKey === input.accountKey &&
+      prompt.source === "file" &&
+      isUsable(prompt.prompt) &&
+      isUsable(prompt.promptPath) &&
+      /^[a-f0-9]{64}$/.test(prompt.promptSha256),
     kind: "missing_credentials",
-    detail: "account initial prompt must load from local secrets and expose a sha256 hash"
+    detail: "account editorial prompt must load from one local Markdown file and expose a sha256 hash"
   });
   const sourceQueries = derivePublicXSearchQueriesFromPrompt(prompt);
   reportProgress(input.onProgress, "production_preflight.source_queries.ok", { query_count: sourceQueries.length });
@@ -133,7 +137,7 @@ export async function runProductionLocalPreflight(input: ProductionLocalPrefligh
     key: "public_x_source_queries",
     passed: sourceQueries.length > 0,
     kind: "invalid_request",
-    detail: "account initial prompt must yield at least one public X source query"
+    detail: "account editorial prompt must yield at least one public X source query"
   });
 
   if (failures.length > 0) {

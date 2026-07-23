@@ -4,7 +4,7 @@ import {
   type AccountConfigSnapshot,
   type AccountRegistry
 } from "../accounts/registry";
-import type { AccountInitialPrompt } from "../accounts/account-prompt";
+import type { EditorialPrompt } from "../accounts/account-prompt";
 import { ApiError } from "../api/errors";
 import { derivePublicXSearchQueriesFromPrompt } from "../context/source-queries";
 import { collectAccountPublicXSourceBatch, type PublicXSourceCollectionResult } from "../context/source-collection";
@@ -19,7 +19,7 @@ export type ProductionSourceCollectionExecutorInput = {
   registry: AccountRegistry;
   accountKey: string;
   provider: PublicXDataProvider;
-  loadPrompt: () => Promise<AccountInitialPrompt> | AccountInitialPrompt;
+  loadPrompt: () => Promise<EditorialPrompt> | EditorialPrompt;
   recentPosts?: RecentPostInput[];
   configSnapshotId?: string;
   maxQueries?: number;

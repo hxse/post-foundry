@@ -23,11 +23,9 @@ const telegramNotificationSchema = z
   })
   .strict();
 
-
 const accountSecretsSchema = z
   .object({
     profile_path: z.string().trim().min(1).optional(),
-    initial_prompt: z.string().trim().min(1).optional(),
     initial_prompt_path: z.string().trim().min(1).optional(),
     providers: z
       .object({
@@ -44,15 +42,7 @@ const accountSecretsSchema = z
       .strict()
       .optional()
   })
-  .strict()
-  .superRefine((account, context) => {
-    if (account.initial_prompt && account.initial_prompt_path) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "initial_prompt and initial_prompt_path are mutually exclusive"
-      });
-    }
-  });
+  .strict();
 
 const secretsFileSchema = z
   .object({
@@ -82,7 +72,6 @@ export type TelegramNotificationCredentials = {
   botToken?: string;
   notificationChannelChatId?: string;
 };
-
 
 export type CredentialEnv = Partial<Record<string, string | undefined>>;
 

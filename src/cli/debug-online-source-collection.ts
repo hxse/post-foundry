@@ -3,7 +3,7 @@ import { ApiError, isApiError } from "../lib/api/errors";
 import type { FetchLike } from "../lib/api/http";
 import { redactSecrets, tokenFingerprint } from "../lib/api/redaction";
 import { resolveAccountCredentials } from "../lib/api/secrets";
-import { loadAccountInitialPrompt } from "../lib/accounts/account-prompt";
+import { loadEditorialPrompt } from "../lib/accounts/account-prompt";
 import { createAccountConfigSnapshot, loadAccountRegistryFromSecretsFile, resolveAccountRef } from "../lib/accounts/registry";
 import { parseDebugOnlineSourceCollectionArgs } from "../lib/context/source-collection-debug-args";
 import { collectAccountPublicXSourceBatch } from "../lib/context/source-collection";
@@ -17,7 +17,7 @@ async function main(): Promise<void> {
   const registry = await loadAccountRegistryFromSecretsFile({ secretsPath: args.secretsFile });
   const resolution = resolveAccountRef(registry, { accountKey: args.account });
   const account = resolution.account;
-  const prompt = await loadAccountInitialPrompt({ accountKey: args.account, secretsPath: args.secretsFile });
+  const prompt = await loadEditorialPrompt({ accountKey: args.account, secretsPath: args.secretsFile });
   const sourceQueries = derivePublicXSearchQueriesFromPrompt(prompt);
 
   console.log("source collection online debug");

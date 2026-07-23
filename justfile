@@ -145,15 +145,14 @@ debug-online-telegram *ARGS:
 [arg("db_file", long="db-file")]
 [arg("source_max_requests", long="source-max-requests")]
 [arg("source_per_query_limit", long="source-per-query-limit")]
-[arg("one_time_prompt", long="one-time-prompt")]
 [arg("codex_session_dir", long="codex-session-dir")]
 [arg("codex_session_max_age_hours", long="codex-session-max-age-hours")]
 [arg("lock_dir", long="lock-dir")]
 [arg("lock_ttl_seconds", long="lock-ttl-seconds")]
 [arg("lock_wait_timeout_seconds", long="lock-wait-timeout-seconds")]
 [arg("lock_poll_interval_ms", long="lock-poll-interval-ms")]
-debug-online-post-preview account secrets_file="secrets/accounts.local.json" db_file="data/post-foundry.sqlite" source_max_requests="30" source_per_query_limit="5" one_time_prompt="" codex_session_dir="data/codex-sessions" codex_session_max_age_hours="" lock_dir="data/locks" lock_ttl_seconds="7200" lock_wait_timeout_seconds="7200" lock_poll_interval_ms="1000": _node-for-vitest
-    @set -- --account "{{ account }}" --secrets-file "{{ secrets_file }}" --db-file "{{ db_file }}" --source-max-requests "{{ source_max_requests }}" --source-per-query-limit "{{ source_per_query_limit }}" --codex-session-dir "{{ codex_session_dir }}" --lock-dir "{{ lock_dir }}" --lock-ttl-seconds "{{ lock_ttl_seconds }}" --lock-wait-timeout-seconds "{{ lock_wait_timeout_seconds }}" --lock-poll-interval-ms "{{ lock_poll_interval_ms }}"; if [ -n "{{ codex_session_max_age_hours }}" ]; then set -- "$@" --codex-session-max-age-hours "{{ codex_session_max_age_hours }}"; fi; if [ -n "{{ one_time_prompt }}" ]; then set -- "$@" --one-time-prompt "{{ one_time_prompt }}"; fi; node_modules/.bin/vite-node src/cli/debug-online-post-preview.ts "$@"
+debug-online-post-preview account secrets_file="secrets/accounts.local.json" db_file="data/post-foundry.sqlite" source_max_requests="30" source_per_query_limit="5" codex_session_dir="data/codex-sessions" codex_session_max_age_hours="" lock_dir="data/locks" lock_ttl_seconds="7200" lock_wait_timeout_seconds="7200" lock_poll_interval_ms="1000": _node-for-vitest
+    @set -- --account "{{ account }}" --secrets-file "{{ secrets_file }}" --db-file "{{ db_file }}" --source-max-requests "{{ source_max_requests }}" --source-per-query-limit "{{ source_per_query_limit }}" --codex-session-dir "{{ codex_session_dir }}" --lock-dir "{{ lock_dir }}" --lock-ttl-seconds "{{ lock_ttl_seconds }}" --lock-wait-timeout-seconds "{{ lock_wait_timeout_seconds }}" --lock-poll-interval-ms "{{ lock_poll_interval_ms }}"; if [ -n "{{ codex_session_max_age_hours }}" ]; then set -- "$@" --codex-session-max-age-hours "{{ codex_session_max_age_hours }}"; fi; node_modules/.bin/vite-node src/cli/debug-online-post-preview.ts "$@"
 
 # REAL CODEX: calls Codex once to verify logged-in runtime access. Manual only; may consume quota.
 debug-online-codex-smoke prompt="只输出 codex-ok，不运行命令，不读取文件。": _codex-cli
@@ -177,15 +176,14 @@ debug-online-x-token-auth *ARGS:
 [arg("db_file", long="db-file")]
 [arg("source_max_requests", long="source-max-requests")]
 [arg("source_per_query_limit", long="source-per-query-limit")]
-[arg("one_time_prompt", long="one-time-prompt")]
 [arg("codex_session_dir", long="codex-session-dir")]
 [arg("codex_session_max_age_hours", long="codex-session-max-age-hours")]
 [arg("lock_dir", long="lock-dir")]
 [arg("lock_ttl_seconds", long="lock-ttl-seconds")]
 [arg("lock_wait_timeout_seconds", long="lock-wait-timeout-seconds")]
 [arg("lock_poll_interval_ms", long="lock-poll-interval-ms")]
-prod-online-run-once account secrets_file="secrets/accounts.local.json" db_file="data/post-foundry.sqlite" source_max_requests="30" source_per_query_limit="5" one_time_prompt="" codex_session_dir="data/codex-sessions" codex_session_max_age_hours="" lock_dir="data/locks" lock_ttl_seconds="7200" lock_wait_timeout_seconds="7200" lock_poll_interval_ms="1000": _node-for-vitest
-    @set -- --account "{{ account }}" --secrets-file "{{ secrets_file }}" --db-file "{{ db_file }}" --source-max-requests "{{ source_max_requests }}" --source-per-query-limit "{{ source_per_query_limit }}" --codex-session-dir "{{ codex_session_dir }}" --lock-dir "{{ lock_dir }}" --lock-ttl-seconds "{{ lock_ttl_seconds }}" --lock-wait-timeout-seconds "{{ lock_wait_timeout_seconds }}" --lock-poll-interval-ms "{{ lock_poll_interval_ms }}"; if [ -n "{{ codex_session_max_age_hours }}" ]; then set -- "$@" --codex-session-max-age-hours "{{ codex_session_max_age_hours }}"; fi; if [ -n "{{ one_time_prompt }}" ]; then set -- "$@" --one-time-prompt "{{ one_time_prompt }}"; fi; node_modules/.bin/vite-node src/cli/run-once-online.ts "$@"
+prod-online-run-once account secrets_file="secrets/accounts.local.json" db_file="data/post-foundry.sqlite" source_max_requests="30" source_per_query_limit="5" codex_session_dir="data/codex-sessions" codex_session_max_age_hours="" lock_dir="data/locks" lock_ttl_seconds="7200" lock_wait_timeout_seconds="7200" lock_poll_interval_ms="1000": _node-for-vitest
+    @set -- --account "{{ account }}" --secrets-file "{{ secrets_file }}" --db-file "{{ db_file }}" --source-max-requests "{{ source_max_requests }}" --source-per-query-limit "{{ source_per_query_limit }}" --codex-session-dir "{{ codex_session_dir }}" --lock-dir "{{ lock_dir }}" --lock-ttl-seconds "{{ lock_ttl_seconds }}" --lock-wait-timeout-seconds "{{ lock_wait_timeout_seconds }}" --lock-poll-interval-ms "{{ lock_poll_interval_ms }}"; if [ -n "{{ codex_session_max_age_hours }}" ]; then set -- "$@" --codex-session-max-age-hours "{{ codex_session_max_age_hours }}"; fi; node_modules/.bin/vite-node src/cli/run-once-online.ts "$@"
 
 # PROD ONLINE: loop v0 operation cycles with real external APIs. May auto-post when account policy allows it.
 [arg("account", long="account")]

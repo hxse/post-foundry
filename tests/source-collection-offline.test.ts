@@ -13,19 +13,20 @@ import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
 const now = "2026-06-24T04:00:00.000Z";
 
 describe("production source collection v0", () => {
-  it("derives public X source queries only from explicit topic direction lines", () => {
+  it("uses only parsed public X search seeds in their declared order", () => {
     const queries = derivePublicXSearchQueriesFromPrompt(
-      [
-        "账号方向：前沿科技、AI 进展、BTC、美股 AI 相关股票。",
-        "语气要求：学习参考账号的“情绪氛围”，不要冷冰冰，也不要写 PostFoundry debug test。",
-        "不要使用‘时间表看着远……并不宽裕’这种报告模板。",
-        "X 数据只能通过 TwitterAPI.io API 获取。"
-      ].join("\n"),
-      { maxQueries: 30 }
+      {
+        accountKey: "zh-tech",
+        source: "file",
+        prompt: "正文里即使出现其他主题，也不能成为查询。",
+        promptSha256: "0".repeat(64),
+        promptPath: "secrets/prompts/zh-tech.md",
+        publicXSearchSeeds: ["前沿科技", "AI 进展", "BTC", "美股 AI 相关股票"]
+      },
+      { maxQueries: 3 }
     );
 
-    expect(queries).toEqual(["前沿科技", "AI 进展", "BTC", "美股 AI 相关股票"]);
-    expect(queries).not.toEqual(expect.arrayContaining(["情绪氛围", "PostFoundry", "debug", "test", "TwitterAPI.io", "API"]));
+    expect(queries).toEqual(["前沿科技", "AI 进展", "BTC"]);
   });
 
   it("parses online source collection debug args with explicit collect guardrails", () => {

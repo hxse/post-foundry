@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { AccountInitialPrompt } from "../accounts/account-prompt";
+import type { EditorialPrompt } from "../accounts/account-prompt";
 import type { AccountConfig, AccountConfigSnapshot } from "../accounts/registry";
 import { ApiError } from "../api/errors";
 import type { CandidateTopic, DraftEvidenceMaterial, DraftEvidenceSourceType, RecentAccountPost } from "../drafts/ai-posting-pipeline";
@@ -42,9 +42,9 @@ export type TopicRadarPackage = {
     topics: AccountConfig["topics"];
   };
   prompt: {
-    source: AccountInitialPrompt["source"];
+    source: EditorialPrompt["source"];
     promptSha256: string;
-    promptPath?: string;
+    promptPath: string;
   };
   materials: DraftEvidenceMaterial[];
   materialScores: Record<string, number>;
@@ -73,7 +73,7 @@ export type BuildTopicRadarInput = {
   account: AccountConfig;
   configSnapshot: AccountConfigSnapshot;
   configSnapshotId?: string;
-  prompt: AccountInitialPrompt;
+  prompt: EditorialPrompt;
   materials: SourceMaterialInput[];
   recentPosts: RecentPostInput[];
   observedAt: string;
@@ -247,9 +247,9 @@ const topicRadarPackageSchema = z
       .strict(),
     prompt: z
       .object({
-        source: z.enum(["inline", "file"]),
+        source: z.literal("file"),
         promptSha256: sha256Schema,
-        promptPath: nonEmptyStringSchema.optional()
+        promptPath: nonEmptyStringSchema
       })
       .strict(),
     materials: z.array(draftEvidenceMaterialSchema).min(1),
@@ -571,7 +571,7 @@ function buildCandidateFromGroup(input: {
   };
 }
 
-function accountTopicsForRadar(account: AccountConfig, prompt: AccountInitialPrompt): AccountConfig["topics"] {
+function accountTopicsForRadar(account: AccountConfig, prompt: EditorialPrompt): AccountConfig["topics"] {
   const promptTopics = derivePublicXSearchQueriesFromPrompt(prompt, { maxQueries: 10 });
   const include = account.topics.include.length > 0 ? account.topics.include : promptTopics;
   return {
@@ -884,9 +884,9 @@ function assertSnapshotMatchesAccount(account: AccountConfig, snapshot: AccountC
   }
 }
 
-function assertPromptMatchesAccount(account: AccountConfig, prompt: AccountInitialPrompt): void {
+function assertPromptMatchesAccount(account: AccountConfig, prompt: EditorialPrompt): void {
   if (prompt.accountKey !== account.account_key) {
-    throw topicRadarError("initial prompt belongs to a different account_key");
+    throw topicRadarError("editorial prompt belongs to a different account_key");
   }
 }
 

@@ -2,11 +2,12 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import accountsExample from "./fixtures/accounts";
+import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
 import { parseAccountRegistryConfig, resolveAccountRef } from "../src/lib/accounts/registry";
 import { parseProductionOnlineRunLoopArgs, parseProductionOnlineRunOnceArgs } from "../src/lib/orchestration/production-runner-args";
 import { runProductionLocalPreflight } from "../src/lib/orchestration/production-preflight";
@@ -18,7 +19,9 @@ import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
 
 const now = "2026-06-24T04:00:00.000Z";
 const zhAccountUuid = "018f8a6d-7f31-7b0a-a8b2-1c0adca0e001";
-const promptText = "账号方向：AI、open_source、frontier_tech。\n发帖原则：自然、具体、可复盘。";
+const promptText = "账号定位：中文技术账号。\n写作规则：自然、具体、可复盘。";
+const promptSeeds = ["AI", "open_source", "frontier_tech"];
+const projectRoot = process.cwd();
 const execFileAsync = promisify(execFile);
 
 describe("production run-once source context and topic integration", () => {
@@ -38,9 +41,7 @@ describe("production run-once source context and topic integration", () => {
         "--codex-session-dir",
         "/tmp/post-foundry-codex-sessions",
         "--codex-session-max-age-hours",
-        "72",
-        "--one-time-prompt",
-        "临时选题方向：BTC ETF"
+        "72"
       ])
     ).toMatchObject({
       account: "zh-tech",
@@ -49,8 +50,7 @@ describe("production run-once source context and topic integration", () => {
       sourceMaxRequests: 2,
       sourcePerQueryLimit: 3,
       codexSessionDir: "/tmp/post-foundry-codex-sessions",
-      codexSessionMaxAgeHours: 72,
-      oneTimePrompt: "临时选题方向：BTC ETF"
+      codexSessionMaxAgeHours: 72
     });
 
     expect(parseProductionOnlineRunOnceArgs(["--account", "zh-tech"])).toMatchObject({ account: "zh-tech" });
@@ -61,6 +61,8 @@ describe("production run-once source context and topic integration", () => {
     expect(() => parseProductionOnlineRunLoopArgs(["--account", "zh-tech", "--interval-seconds", "299"]))
       .toThrow("--interval-seconds must be an integer >= 300");
     expect(() => parseProductionOnlineRunLoopArgs(["--account", "zh-tech", "--one-time-prompt", "临时提示"]))
+      .toThrow("Unknown argument: --one-time-prompt");
+    expect(() => parseProductionOnlineRunOnceArgs(["--account", "zh-tech", "--one-time-prompt", "临时提示"]))
       .toThrow("Unknown argument: --one-time-prompt");
   });
 
@@ -230,7 +232,7 @@ describe("production run-once source context and topic integration", () => {
       });
 
       expect(output).toContain("stage: production_preflight");
-      expect(output).not.toContain("stage: account_initial_prompt");
+      expect(output).not.toContain("stage: editorial_prompt");
       await expect(access(dbPath)).rejects.toThrow();
     });
   });
@@ -302,53 +304,6 @@ describe("production run-once source context and topic integration", () => {
       expect(repo.listAuditEventsForAccount(zhAccountUuid).map((event) => event.event_type)).toEqual(
         expect.arrayContaining(["public_x_source_collection_collected", "topic_selected", "source_context_built"])
       );
-    } finally {
-      db.close();
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("skips collection before provider calls when prompt yields no source queries", async () => {
-    const dir = await tempDir();
-    const db = openMigratedTestDb();
-    try {
-      const repo = new RuntimeRepository(db);
-      const registry = parseAccountRegistryConfig(accountsExample);
-      const provider = fakePublicXProvider();
-      let promptLoads = 0;
-
-      const result = await runOnlineOperationOnce({
-        accountKey: "zh-tech",
-        lockDir: dir,
-        traceId: "trace-production-source-no-query-1",
-        now: fixedNow(now),
-        enableHeartbeat: false,
-        operation: createProductionSourceCollectionExecutor({
-          repo,
-          registry,
-          accountKey: "zh-tech",
-          provider,
-          loadPrompt: () => {
-            promptLoads += 1;
-            return emptyQueryPrompt();
-          }
-        })
-      });
-
-      expect(promptLoads).toBe(1);
-      expect(provider.calls).toHaveLength(0);
-      expect(result).toMatchObject({
-        outcome: "skipped",
-        finalAction: "source_collection_skipped",
-        summary: {
-          source_collection_status: "skipped",
-          skipped_reason: "no_source_queries",
-          request_units: 0,
-          material_count: 0
-        }
-      });
-      expect(repo.listAiRunsForAccount(zhAccountUuid)).toMatchObject([{ status: "skipped" }]);
-      expect(repo.listApiCallAuditForAccount(zhAccountUuid)).toHaveLength(0);
     } finally {
       db.close();
       await rm(dir, { recursive: true, force: true });
@@ -485,7 +440,7 @@ function fullProductionSecrets(input: { withPrompt: boolean }) {
     accounts: {
       "zh-tech": {
         profile_path: "secrets/profiles/zh-tech.json",
-        ...(input.withPrompt ? { initial_prompt: promptText } : {}),
+        ...(input.withPrompt ? { initial_prompt_path: "secrets/prompts/zh-tech.md" } : {}),
         x_official: {
           access_token: "x-real-token"
         }
@@ -500,6 +455,8 @@ async function withProductionCliTempFiles(
   const root = await mkdtemp(join(tmpdir(), "post-foundry-prod-cli-"));
   try {
     await mkdir(join(root, "secrets", "profiles"), { recursive: true });
+    await mkdir(join(root, "secrets", "prompts"), { recursive: true });
+    await writeFile(join(root, "secrets", "prompts", "zh-tech.md"), structuredPromptText(), "utf8");
     await body({
       root,
       profilePath: join(root, "secrets", "profiles", "zh-tech.json"),
@@ -536,7 +493,7 @@ async function expectProductionCliFailure(input: {
       "bun",
       [
         "run",
-        input.script,
+        join(projectRoot, input.script),
         "--account",
         input.account,
         "--secrets-file",
@@ -546,7 +503,7 @@ async function expectProductionCliFailure(input: {
         ...(input.extraArgs ?? [])
       ],
       {
-        cwd: process.cwd(),
+        cwd: dirname(dirname(input.secretsPath)),
         env,
         timeout: 10_000
       }
@@ -633,33 +590,47 @@ function emptyPublicXProvider(): PublicXDataProvider & { calls: PublicXSearchInp
   };
 }
 
-function emptyQueryPrompt(): {
-  accountKey: string;
-  source: "inline";
-  prompt: string;
-  promptSha256: string;
-} {
-  const prompt = "保持自然表达，避免调试痕迹。";
+function testPrompt(): EditorialPrompt {
   return {
     accountKey: "zh-tech",
-    source: "inline",
-    prompt,
-    promptSha256: sha256(prompt)
+    source: "file",
+    prompt: promptText,
+    promptSha256: sha256(promptText),
+    promptPath: "secrets/prompts/zh-tech.md",
+    publicXSearchSeeds: promptSeeds
   };
 }
 
-function testPrompt(): {
-  accountKey: string;
-  source: "inline";
-  prompt: string;
-  promptSha256: string;
-} {
-  return {
-    accountKey: "zh-tech",
-    source: "inline",
-    prompt: promptText,
-    promptSha256: sha256(promptText)
-  };
+function structuredPromptText(): string {
+  const qualifiedCategories = ["产品发布", "开源项目", "论文", "公司动态", "市场数据", "不确定消息"];
+  const rejectedCategories = ["感慨式空话", "强行反转", "营销号", "报告腔", "事实不足", "模板重复"];
+  const qualifiedExamples = Array.from({ length: 12 }, (_, index) =>
+    `### 示例 ${index + 1}\n类别：${qualifiedCategories[index % qualifiedCategories.length]}\n输入事实：更新 ${index + 1}。\n合格输出：更新 ${index + 1} 已发布。`
+  );
+  const manualCandidates = Array.from({ length: 2 }, (_, index) =>
+    `### 人工发帖候选 ${index + 1}\n输入事实：来源 ${index + 1} 已核验。\n候选输出：原始材料见 https://example.com/${index + 1}\n链接核验：已核验，且来自输入事实。\n下游结果：skip + manual_publish_candidate`
+  );
+  const rejectedExamples = rejectedCategories.map((category, index) =>
+    `### 反例 ${index + 1}\n问题类型：${category}\n输入事实：更新 ${index + 1}。\n不合格输出：重磅。\n问题：夸张。\n合格改写：更新 ${index + 1} 已发布。`
+  );
+
+  return [
+    "# 账号定位",
+    "中文技术账号。",
+    "## 公开 X 搜索种子",
+    ...promptSeeds.map((seed) => `- ${seed}`),
+    "## 来源与事实规则",
+    "核验关键事实。",
+    "## 选题规则",
+    "优先具体变化。",
+    "## 写作规则",
+    "事实在前。",
+    "## 合格参考示例",
+    ...qualifiedExamples,
+    ...manualCandidates,
+    "## 不合格示例与改写",
+    ...rejectedExamples
+  ].join("\n\n");
 }
 
 function openMigratedTestDb(): DatabaseSync {

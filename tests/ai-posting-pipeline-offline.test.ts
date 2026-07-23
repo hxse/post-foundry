@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import accountsExample from "./fixtures/accounts";
-import type { AccountInitialPrompt } from "../src/lib/accounts/account-prompt";
+import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
 import {
   createAccountConfigSnapshot,
   parseAccountRegistryConfig,
@@ -41,8 +41,9 @@ describe("AI posting pipeline baseline", () => {
     });
     expect(inputPackage.account.configHash).toMatch(/^[a-f0-9]{64}$/);
     expect(inputPackage.prompt).toEqual({
-      source: "inline",
-      promptSha256: sha256(promptText)
+      source: "file",
+      promptSha256: sha256(promptText),
+      promptPath: "secrets/prompts/test.md"
     });
     expect(inputPackage.materials.map((material) => material.id)).toEqual(["material-hot-post-1", "material-news-1"]);
     expect(inputPackage.recentPosts).toHaveLength(2);
@@ -65,11 +66,13 @@ describe("AI posting pipeline baseline", () => {
       ref: { accountKey: "zh-tech" },
       capturedAt: now
     });
-    const prompt: AccountInitialPrompt = {
+    const prompt: EditorialPrompt = {
       accountKey: "zh-tech",
-      source: "inline",
+      source: "file",
       prompt: promptText,
-      promptSha256: sha256(promptText)
+      promptSha256: sha256(promptText),
+      promptPath: "secrets/prompts/test.md",
+      publicXSearchSeeds: ["AI"]
     };
 
     const inputPackage = createDraftRunInputPackage({
@@ -394,11 +397,13 @@ function buildDraftInputPackage(): {
     ref: { accountKey: "zh-tech" },
     capturedAt: now
   });
-  const prompt: AccountInitialPrompt = {
+  const prompt: EditorialPrompt = {
     accountKey: "zh-tech",
-    source: "inline",
+    source: "file",
     prompt: promptText,
-    promptSha256: sha256(promptText)
+    promptSha256: sha256(promptText),
+    promptPath: "secrets/prompts/test.md",
+    publicXSearchSeeds: ["AI"]
   };
 
   return {

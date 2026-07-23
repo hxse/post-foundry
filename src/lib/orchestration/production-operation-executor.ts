@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createAccountConfigSnapshot, resolveAccountRef, type AccountConfig, type AccountConfigSnapshot, type AccountRegistry } from "../accounts/registry";
-import type { AccountInitialPrompt } from "../accounts/account-prompt";
+import type { EditorialPrompt } from "../accounts/account-prompt";
 import { ApiError } from "../api/errors";
 import { derivePublicXSearchQueriesFromPrompt } from "../context/source-queries";
 import { collectAccountPublicXSourceBatch, type PublicXSourceCollectionResult } from "../context/source-collection";
@@ -46,7 +46,7 @@ export type ProductionOperationExecutorInput = {
   draftGenerator: ProductionDraftGenerator;
   autoPoster: ProductionAutoPoster;
   notificationSender: TelegramNotificationSender;
-  loadPrompt: () => Promise<AccountInitialPrompt> | AccountInitialPrompt;
+  loadPrompt: () => Promise<EditorialPrompt> | EditorialPrompt;
   recentPosts?: RecentPostInput[];
   configSnapshotId?: string;
   maxQueries?: number;
@@ -56,7 +56,6 @@ export type ProductionOperationExecutorInput = {
   materialsLimit?: number;
   recentPostsLimit?: number;
   memoryTraceLimit?: number;
-  oneTimePrompt?: string;
   onProgress?: ProgressReporter;
 };
 
@@ -117,7 +116,6 @@ async function runProductionOperation(
   }
 
   const ids = idsFor(context.traceId);
-  const oneTimePrompt = normalizeOneTimePrompt(input.oneTimePrompt);
   const { account } = resolveAccountRef(input.registry, { accountKey: input.accountKey });
   seedRegistry(input.repo, input.registry, context.startedAt);
   const configSnapshot = createAccountConfigSnapshot({
@@ -128,8 +126,7 @@ async function runProductionOperation(
   const configSnapshotId = input.configSnapshotId ?? input.repo.saveConfigSnapshot(configSnapshot);
   const shouldLoadPromptForSource = account.enabled && account.data_sources.public_x.enabled;
   reportProgress(input.onProgress, "production_operation.prompt_for_source.start", { account: input.accountKey });
-  const basePromptForSource = shouldLoadPromptForSource ? await input.loadPrompt() : undefined;
-  const promptForSource = basePromptForSource ? composePromptForRun(basePromptForSource, oneTimePrompt) : undefined;
+  const promptForSource = shouldLoadPromptForSource ? await input.loadPrompt() : undefined;
   const sourceQueries = promptForSource ? derivePublicXSearchQueriesFromPrompt(promptForSource) : [];
   reportProgress(input.onProgress, "production_operation.prompt_for_source.ok", { query_count: sourceQueries.length });
 
@@ -160,11 +157,11 @@ async function runProductionOperation(
 
   if (sourceCollection.status === "skipped") {
     reportProgress(input.onProgress, "production_operation.source_collection.skipped", { reason: sourceCollection.skippedReason });
-    return summarizeSourceOnly(sourceCollection, configSnapshotId, oneTimePrompt);
+    return summarizeSourceOnly(sourceCollection, configSnapshotId);
   }
   if (sourceCollection.materials.length === 0) {
     reportProgress(input.onProgress, "production_operation.source_collection.empty");
-    return summarizeEmptyCollection(sourceCollection, configSnapshotId, oneTimePrompt);
+    return summarizeEmptyCollection(sourceCollection, configSnapshotId);
   }
 
   reportProgress(input.onProgress, "production_operation.memory.start", { trace_limit: input.memoryTraceLimit ?? "default" });
@@ -175,7 +172,7 @@ async function runProductionOperation(
     traceLimit: input.memoryTraceLimit
   });
   reportProgress(input.onProgress, "production_operation.memory.ok", { trace_count: memory.traceSummaries.length });
-  const prompt = promptForSource ?? composePromptForRun(await input.loadPrompt(), oneTimePrompt);
+  const prompt = promptForSource ?? await input.loadPrompt();
   const recentPosts = input.recentPosts ?? buildRecentPostsFromLedger(input.repo, account.account_uuid, input.recentPostsLimit ?? 50);
 
   reportProgress(input.onProgress, "production_operation.topic_radar.start", { material_count: sourceCollection.materials.length });
@@ -249,8 +246,7 @@ async function runProductionOperation(
     auditEventId: ids.draftAuditEventId,
     apiAuditId: ids.llmApiAuditId,
     traceId: context.traceId,
-    now: context.startedAt,
-    oneTimePromptSha256: oneTimePrompt?.sha256
+    now: context.startedAt
   });
   reportProgress(input.onProgress, "production_operation.draft_generation.raw_output_received", {
     input_tokens: generation.usage?.inputTokens ?? 0,
@@ -309,8 +305,7 @@ async function runProductionOperation(
       draft,
       draftGate,
       finalAction: { kind: "draft_blocked", actionId: ids.finalActionId },
-      configSnapshotId,
-      oneTimePrompt
+      configSnapshotId
     });
   }
 
@@ -383,8 +378,7 @@ async function runProductionOperation(
     draftGate,
     policyDecision,
     finalAction,
-    configSnapshotId,
-    oneTimePrompt
+    configSnapshotId
   });
 }
 
@@ -392,14 +386,13 @@ async function generateDraftWithLedger(input: {
   repo: RuntimeRepository;
   generator: ProductionDraftGenerator;
   inputPackage: Parameters<ProductionDraftGenerator["generateDraft"]>[0]["inputPackage"];
-  prompt: AccountInitialPrompt;
+  prompt: EditorialPrompt;
   memory: AccountMemorySnapshot;
   runId: string;
   auditEventId: string;
   apiAuditId: string;
   traceId: string;
   now: string;
-  oneTimePromptSha256?: string;
 }): Promise<ProductionDraftGenerationResult> {
   try {
     const generation = await input.generator.generateDraft({
@@ -421,8 +414,7 @@ async function generateDraftWithLedger(input: {
         model: input.generator.model,
         provider_response_id: generation.providerResponseId,
         input_tokens: generation.usage?.inputTokens,
-        output_tokens: generation.usage?.outputTokens,
-        one_time_prompt_sha256: input.oneTimePromptSha256
+        output_tokens: generation.usage?.outputTokens
       }
     });
     return generation;
@@ -439,8 +431,7 @@ async function generateDraftWithLedger(input: {
         finishedAt: input.now,
         metadata: {
           model: input.generator.model,
-          error: errorMessage(error),
-          one_time_prompt_sha256: input.oneTimePromptSha256
+          error: errorMessage(error)
         }
       });
       input.repo.recordAiRun({
@@ -1209,7 +1200,6 @@ function summarizeCompleted(input: {
   policyDecision?: AutomationPolicyDecision;
   finalAction: ProductionOperationFinalAction;
   configSnapshotId: string;
-  oneTimePrompt?: OneTimePromptContext;
 }): OnlineOperationExecutorResult {
   return {
     outcome: outcomeForFinalAction(input.finalAction),
@@ -1251,17 +1241,12 @@ function summarizeCompleted(input: {
       post_readback_view_count:
         input.finalAction.kind === "x_auto_post" && input.finalAction.readback.status === "confirmed" ? input.finalAction.readback.metrics.viewCount : undefined,
       telegram_delivery_status: input.finalAction.kind === "telegram_notification" ? input.finalAction.delivery.status : undefined,
-      config_snapshot_id: input.configSnapshotId,
-      one_time_prompt_sha256: input.oneTimePrompt?.sha256
+      config_snapshot_id: input.configSnapshotId
     }
   };
 }
 
-function summarizeSourceOnly(
-  sourceCollection: PublicXSourceCollectionResult,
-  configSnapshotId: string,
-  oneTimePrompt?: OneTimePromptContext
-): OnlineOperationExecutorResult {
+function summarizeSourceOnly(sourceCollection: PublicXSourceCollectionResult, configSnapshotId: string): OnlineOperationExecutorResult {
   return {
     outcome: "skipped",
     finalAction: "source_collection_skipped",
@@ -1277,17 +1262,12 @@ function summarizeSourceOnly(
       material_count: sourceCollection.materials.length,
       duplicate_material_count: sourceCollection.duplicateMaterialCount,
       api_audit_ids: sourceCollection.apiAuditIds,
-      config_snapshot_id: configSnapshotId,
-      one_time_prompt_sha256: oneTimePrompt?.sha256
+      config_snapshot_id: configSnapshotId
     }
   };
 }
 
-function summarizeEmptyCollection(
-  sourceCollection: PublicXSourceCollectionResult,
-  configSnapshotId: string,
-  oneTimePrompt?: OneTimePromptContext
-): OnlineOperationExecutorResult {
+function summarizeEmptyCollection(sourceCollection: PublicXSourceCollectionResult, configSnapshotId: string): OnlineOperationExecutorResult {
   return {
     outcome: "skipped",
     finalAction: "source_collection_empty",
@@ -1303,51 +1283,8 @@ function summarizeEmptyCollection(
       material_count: 0,
       duplicate_material_count: sourceCollection.duplicateMaterialCount,
       api_audit_ids: sourceCollection.apiAuditIds,
-      config_snapshot_id: configSnapshotId,
-      one_time_prompt_sha256: oneTimePrompt?.sha256
+      config_snapshot_id: configSnapshotId
     }
-  };
-}
-
-const maxOneTimePromptLength = 4000;
-
-type OneTimePromptContext = {
-  text: string;
-  sha256: string;
-};
-
-function normalizeOneTimePrompt(value: string | undefined): OneTimePromptContext | undefined {
-  const text = value?.trim();
-  if (!text) {
-    return undefined;
-  }
-  if (text.length > maxOneTimePromptLength) {
-    throw productionOperationError("one-time prompt is too long", {
-      maxLength: maxOneTimePromptLength,
-      actualLength: text.length
-    });
-  }
-  return {
-    text,
-    sha256: sha256(text)
-  };
-}
-
-function composePromptForRun(prompt: AccountInitialPrompt, oneTimePrompt: OneTimePromptContext | undefined): AccountInitialPrompt {
-  if (!oneTimePrompt) {
-    return prompt;
-  }
-  const composed = [
-    prompt.prompt,
-    "",
-    "本轮临时提示（只影响这一次运行；不要当成长期账号策略；如果缺少证据，先围绕它抓热点并重新查资料）:",
-    oneTimePrompt.text
-  ].join("\n");
-  return {
-    accountKey: prompt.accountKey,
-    source: "inline",
-    prompt: composed,
-    promptSha256: sha256(composed)
   };
 }
 

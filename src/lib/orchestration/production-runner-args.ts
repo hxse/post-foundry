@@ -23,9 +23,7 @@ export type ProductionOnlineBaseArgs = ProductionSourceCollectionArgs & {
   lockPollIntervalMs: number;
 };
 
-export type ProductionOnlineRunOnceArgs = ProductionOnlineBaseArgs & {
-  oneTimePrompt?: string;
-};
+export type ProductionOnlineRunOnceArgs = ProductionOnlineBaseArgs;
 
 export type ProductionOnlineRunLoopArgs = ProductionOnlineBaseArgs & {
   intervalSeconds: number;
@@ -34,17 +32,10 @@ export type ProductionOnlineRunLoopArgs = ProductionOnlineBaseArgs & {
   maxIterations?: number;
 };
 
-
 export function parseProductionOnlineRunOnceArgs(argv: string[]): ProductionOnlineRunOnceArgs {
   const args: Partial<ProductionOnlineRunOnceArgs> = defaultProductionArgs();
   for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--one-time-prompt") {
-      args.oneTimePrompt = readTrimmedValue(argv, index + 1, "--one-time-prompt");
-      index += 1;
-    } else {
-      index = parseCommonArg(argv, index, args);
-    }
+    index = parseCommonArg(argv, index, args);
   }
   return finalizeRunOnceArgs(args);
 }
@@ -87,12 +78,6 @@ function defaultProductionArgs(): Partial<ProductionOnlineRunOnceArgs> {
     lockTtlSeconds: defaultOnlineOperationLockTtlSeconds,
     lockPollIntervalMs: defaultOnlineOperationLockPollIntervalMs
   };
-}
-
-function parseCommonArgs(argv: string[], args: Partial<ProductionOnlineRunOnceArgs>): void {
-  for (let index = 0; index < argv.length; index += 1) {
-    index = parseCommonArg(argv, index, args);
-  }
 }
 
 function parseCommonArg(argv: string[], index: number, args: Partial<ProductionOnlineRunOnceArgs>): number {
@@ -156,7 +141,6 @@ function finalizeRunOnceArgs(args: Partial<ProductionOnlineRunOnceArgs>): Produc
     sourcePerQueryLimit: args.sourcePerQueryLimit ?? 5,
     codexSessionDir: args.codexSessionDir,
     codexSessionMaxAgeHours: args.codexSessionMaxAgeHours,
-    oneTimePrompt: args.oneTimePrompt,
     lockDir: args.lockDir,
     lockTtlSeconds: args.lockTtlSeconds ?? defaultOnlineOperationLockTtlSeconds,
     lockWaitTimeoutSeconds: args.lockWaitTimeoutSeconds,
@@ -164,19 +148,10 @@ function finalizeRunOnceArgs(args: Partial<ProductionOnlineRunOnceArgs>): Produc
   };
 }
 
-
 function readValue(argv: string[], index: number, flag: string): string {
   const value = argv[index];
   if (!value) {
     throw new Error(`${flag} requires a value`);
-  }
-  return value;
-}
-
-function readTrimmedValue(argv: string[], index: number, flag: string): string {
-  const value = readValue(argv, index, flag).trim();
-  if (!value) {
-    throw new Error(`${flag} requires a non-empty value`);
   }
   return value;
 }

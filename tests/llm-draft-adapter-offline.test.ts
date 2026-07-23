@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import accountsExample from "./fixtures/accounts";
-import type { AccountInitialPrompt } from "../src/lib/accounts/account-prompt";
+import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
 import {
   createAccountConfigSnapshot,
   parseAccountRegistryConfig,
@@ -286,12 +286,14 @@ async function expectTamperedAdapterResultRejected(
   }
 }
 
-function initialPrompt(accountKey: string): AccountInitialPrompt {
+function initialPrompt(accountKey: string): EditorialPrompt {
   return {
     accountKey,
-    source: "inline",
+    source: "file",
     prompt: promptText,
-    promptSha256: sha256(promptText)
+    promptSha256: sha256(promptText),
+    promptPath: "secrets/prompts/test.md",
+    publicXSearchSeeds: ["AI"]
   };
 }
 

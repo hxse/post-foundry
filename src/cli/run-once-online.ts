@@ -1,4 +1,4 @@
-import { loadAccountInitialPrompt } from "../lib/accounts/account-prompt";
+import { loadEditorialPrompt } from "../lib/accounts/account-prompt";
 import { isApiError } from "../lib/api/errors";
 import { redactSecrets } from "../lib/api/redaction";
 import { resolveAccountCredentials, resolveTelegramNotificationCredentials } from "../lib/api/secrets";
@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   let registry: Awaited<ReturnType<typeof loadAccountRegistryFromSecretsFile>>;
   let credentials: Awaited<ReturnType<typeof resolveAccountCredentials>>;
   let telegramCredentials: Awaited<ReturnType<typeof resolveTelegramNotificationCredentials>>;
-  const loadPrompt = () => loadAccountInitialPrompt({ accountKey: args.account, secretsPath: args.secretsFile });
+  const loadPrompt = () => loadEditorialPrompt({ accountKey: args.account, secretsPath: args.secretsFile });
   try {
     printCliProgress({ event: "production_preflight.local_files.start", fields: { secrets_file: args.secretsFile } });
     registry = await loadAccountRegistryFromSecretsFile({ secretsPath: args.secretsFile });
@@ -73,7 +73,6 @@ async function main(): Promise<void> {
         loadPrompt,
         maxQueries: args.sourceMaxRequests,
         perQueryLimit: args.sourcePerQueryLimit,
-        oneTimePrompt: args.oneTimePrompt,
         onProgress: printCliProgress
       })
     });

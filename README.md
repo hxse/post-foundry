@@ -66,7 +66,7 @@ If the container is recreated without a persistent home or `CODEX_HOME`, you mus
 
 Production drafting reuses one Codex CLI session per account by default. PostFoundry stores only the account key, Codex thread id, and timestamp under `data/codex-sessions`; the actual conversation is managed by Codex in the logged-in environment. Once and loop use the same account session. Stored session ids do not expire by default; pass `--codex-session-max-age-hours` only when you explicitly want age-based reset. To start fresh for an account immediately, run `just local-codex-reset-session --account zh-tech` before the next production run.
 
-`prod-online-run-once` also accepts an optional once-only operator hint, for example `just prod-online-run-once --account zh-tech --one-time-prompt "临时选题方向：BTC ETF"`. The hint is injected into this run only, can influence source collection and draft generation, and is recorded by hash rather than as a new account profile.
+Each account must reference one Markdown editorial prompt through `initial_prompt_path`. Account positioning, public X search seeds, source rules, topic rules, writing rules, and reference examples all live in that file; production and debug do not accept a second runtime prompt.
 
 Use `just debug-online-post-preview --account zh-tech` when you want to inspect draft quality with real TwitterAPI.io source collection and real Codex drafting, but without any X post or Telegram notification. The command shares the same account lock and Codex account session as production, writes the local audit ledger, and prints the candidate text between `post_text_begin` and `post_text_end`.
 

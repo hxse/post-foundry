@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { AccountInitialPrompt } from "../accounts/account-prompt";
+import type { EditorialPrompt } from "../accounts/account-prompt";
 import type { AccountConfig, AccountConfigSnapshot } from "../accounts/registry";
 import { ApiError } from "../api/errors";
 import {
@@ -220,7 +220,7 @@ export function createDraftInputPackageFromSourceContext(input: {
   account: AccountConfig;
   configSnapshot: AccountConfigSnapshot;
   configSnapshotId?: string;
-  prompt: AccountInitialPrompt;
+  prompt: EditorialPrompt;
   sourceContext: SourceContextPackage;
 }): DraftRunInputPackage {
   if (input.sourceContext.accountUuid !== input.account.account_uuid) {

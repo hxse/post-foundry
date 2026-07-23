@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createExampleAccountRegistryConfig } from "../accounts/example-registry";
-import type { AccountInitialPrompt } from "../accounts/account-prompt";
+import type { EditorialPrompt } from "../accounts/account-prompt";
 import {
   createAccountConfigSnapshot,
   parseAccountRegistryConfig,
@@ -64,7 +64,7 @@ async function runFixtureOperation(
     account,
     configSnapshot: snapshot,
     configSnapshotId: input.configSnapshotId ?? `${context.traceId}:config-snapshot`,
-    prompt: createInitialPrompt(account.account_key),
+    prompt: createEditorialPrompt(account.account_key),
     materials: createFixtureSourceMaterials(account),
     recentPosts: createFixtureRecentPosts(account),
     draftOutput: createFixtureDraftOutput(mode, context.traceId),
@@ -107,12 +107,14 @@ function seedFixtureRegistry(
   };
 }
 
-function createInitialPrompt(accountKey: string): AccountInitialPrompt {
+function createEditorialPrompt(accountKey: string): EditorialPrompt {
   return {
     accountKey,
-    source: "inline",
+    source: "file",
     prompt: fixtureRunOncePromptText,
-    promptSha256: sha256(fixtureRunOncePromptText)
+    promptSha256: sha256(fixtureRunOncePromptText),
+    promptPath: "secrets/prompts/offline-fixture.md",
+    publicXSearchSeeds: ["AI"]
   };
 }
 

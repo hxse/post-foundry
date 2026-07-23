@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import accountsExample from "./fixtures/accounts";
-import type { AccountInitialPrompt } from "../src/lib/accounts/account-prompt";
+import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
 import { parseAccountRegistryConfig, resolveAccountRef, type AccountConfig, type AccountRegistry } from "../src/lib/accounts/registry";
 import { buildAccountMemory } from "../src/lib/memory/account-memory";
 import { createProductionOperationExecutor } from "../src/lib/orchestration/production-operation-executor";
@@ -217,59 +217,6 @@ describe("production v0 operation loop", () => {
       expect(repo.listAuditEventsForAccount(account.account_uuid).map((event) => event.event_type)).toEqual(
         expect.arrayContaining(["automation_policy_decided", "debug_draft_preview_created"])
       );
-    } finally {
-      db.close();
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("uses a once-only operator prompt for this run without making it account config", async () => {
-    const dir = await tempDir();
-    const db = openMigratedTestDb();
-    try {
-      const repo = new RuntimeRepository(db);
-      const registry = registryWithRealPostingEnabled("zh-tech");
-      const account = resolveAccountRef(registry, { accountKey: "zh-tech" }).account;
-      const publicX = fakePublicXProvider();
-      const draftGenerator = fakeDraftGenerator(naturalDraftOutput("draft-prod-one-time-1"));
-      const oneTimePrompt = "临时选题方向：BTC ETF";
-
-      const result = await runOnlineOperationOnce({
-        accountKey: "zh-tech",
-        lockDir: dir,
-        traceId: "trace-prod-v0-one-time-1",
-        now: fixedNow(now),
-        enableHeartbeat: false,
-        operation: createProductionOperationExecutor({
-          repo,
-          registry,
-          accountKey: "zh-tech",
-          publicXProvider: publicX,
-          draftGenerator,
-          autoPoster: fakeAutoPoster(),
-          notificationSender: fakeNotifier(),
-          loadPrompt: () => noQueryPrompt("zh-tech"),
-          maxQueries: 1,
-          perQueryLimit: 2,
-          oneTimePrompt
-        })
-      });
-
-      expect(publicX.calls).toEqual([{ query: "BTC ETF", limit: 2 }]);
-      expect(draftGenerator.requests).toHaveLength(1);
-      expect(draftGenerator.requests[0].prompt.prompt).toContain("本轮临时提示");
-      expect(draftGenerator.requests[0].prompt.prompt).toContain(oneTimePrompt);
-      expect(draftGenerator.requests[0].prompt.promptSha256).toBe(sha256(draftGenerator.requests[0].prompt.prompt));
-      expect(result.summary).toMatchObject({
-        one_time_prompt_sha256: sha256(oneTimePrompt)
-      });
-      const llmAudit = repo
-        .listApiCallAuditForAccount(account.account_uuid)
-        .find((audit) => audit.provider === "codex" && audit.operation === "llm_draft_generation");
-      expect(llmAudit).toBeDefined();
-      expect(JSON.parse(llmAudit?.metadata_json ?? "{}")).toMatchObject({
-        one_time_prompt_sha256: sha256(oneTimePrompt)
-      });
     } finally {
       db.close();
       await rm(dir, { recursive: true, force: true });
@@ -937,22 +884,14 @@ function naturalDraftOutput(draftId: string) {
   };
 }
 
-function noQueryPrompt(accountKey: string): AccountInitialPrompt {
-  const prompt = "保持自然表达，避免调试痕迹。";
+function initialPrompt(accountKey: string): EditorialPrompt {
   return {
     accountKey,
-    source: "inline",
-    prompt,
-    promptSha256: sha256(prompt)
-  };
-}
-
-function initialPrompt(accountKey: string): AccountInitialPrompt {
-  return {
-    accountKey,
-    source: "inline",
+    source: "file",
     prompt: promptText,
-    promptSha256: sha256(promptText)
+    promptSha256: sha256(promptText),
+    promptPath: "secrets/prompts/test.md",
+    publicXSearchSeeds: ["AI", "open_source", "frontier_tech"]
   };
 }
 

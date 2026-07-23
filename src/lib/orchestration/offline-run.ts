@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AccountInitialPrompt } from "../accounts/account-prompt";
+import type { EditorialPrompt } from "../accounts/account-prompt";
 import type { AccountConfig, AccountConfigSnapshot } from "../accounts/registry";
 import { ApiError } from "../api/errors";
 import { buildSourceContext, createDraftInputPackageFromSourceContext, recordSourceContextIngestion, type RecentPostInput, type SourceContextPackage, type SourceMaterialInput } from "../context/source-ingestion";
@@ -18,7 +18,7 @@ export type OfflineOrchestrationInput = {
   account: AccountConfig;
   configSnapshot: AccountConfigSnapshot;
   configSnapshotId?: string;
-  prompt: AccountInitialPrompt;
+  prompt: EditorialPrompt;
   materials: SourceMaterialInput[];
   recentPosts: RecentPostInput[];
   draftOutput: unknown;

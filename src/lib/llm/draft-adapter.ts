@@ -44,7 +44,7 @@ export type DraftLlmRequest = {
   prompt: {
     source: DraftRunInputPackage["prompt"]["source"];
     promptSha256: string;
-    promptPath?: string;
+    promptPath: string;
   };
   topic: DraftRunInputPackage["topic"];
   materials: DraftRunInputPackage["materials"];
@@ -188,9 +188,9 @@ const draftLlmRequestSchema = z
       .strict(),
     prompt: z
       .object({
-        source: z.enum(["inline", "file"]),
+        source: z.literal("file"),
         promptSha256: sha256Schema,
-        promptPath: nonEmptyStringSchema.optional()
+        promptPath: nonEmptyStringSchema
       })
       .strict(),
     topic: z

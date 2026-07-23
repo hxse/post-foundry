@@ -212,5 +212,13 @@ CREATE INDEX IF NOT EXISTS human_reviews_account_uuid_idx ON human_reviews(accou
 CREATE INDEX IF NOT EXISTS human_reviews_decision_id_idx ON human_reviews(decision_id);
 CREATE INDEX IF NOT EXISTS human_reviews_action_id_idx ON human_reviews(action_id);
 `
+  },
+  {
+    id: "0003_autonomous_publishing_storage",
+    sql: `
+-- Destructive data exit: autonomous production never waits for or stores human review state.
+DROP TABLE IF EXISTS human_reviews;
+ALTER TABLE ai_decisions DROP COLUMN requires_human_review;
+`
   }
 ];

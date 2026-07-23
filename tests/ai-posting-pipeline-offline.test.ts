@@ -20,7 +20,7 @@ import {
   type DraftRunInputPackage,
   type RecentPublishedPost
 } from "../src/lib/drafts/ai-posting-pipeline";
-import { evaluateAutomationPolicy } from "../src/lib/policy/automation";
+import { evaluateAutonomousPublishingPolicy } from "../src/lib/policy/automation";
 import { RuntimeRepository } from "../src/lib/storage/repositories";
 import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
 
@@ -124,7 +124,7 @@ describe("AI posting pipeline baseline", () => {
     expect(gate.status === "ready" ? gate.candidate : undefined).toEqual({
       id: "draft-zh-1",
       text: "很多 AI 产品真正的分水岭，不是模型名，而是它能不能把判断过程沉淀成下次还能复用的工作流。",
-      urls: [],
+      verificationUrls: [],
       topicTags: ["AI", "devtools"],
       evidenceIds: ["material-hot-post-1"]
     });
@@ -182,7 +182,7 @@ describe("AI posting pipeline baseline", () => {
     expect(debugGate.status === "blocked" ? debugGate.reasons.map((reason) => reason.code) : []).toContain("debug_post_text");
   });
 
-  it("lets long drafts reach policy so they can route to Telegram human gate", () => {
+  it("lets policy skip drafts above the automatic post limit", () => {
     const { inputPackage } = buildDraftInputPackage();
     const draft: AiPostingDraft = {
       id: "draft-long-1",
@@ -190,7 +190,7 @@ describe("AI posting pipeline baseline", () => {
       accountKey: inputPackage.account.accountKey,
       topicId: inputPackage.topic.id,
       postText: `AI ${"产品判断需要把资料、上下文、假设和复盘都连起来，".repeat(18)}`,
-      urls: [],
+      verificationUrls: [],
       topicTags: ["AI"],
       evidenceIds: ["material-hot-post-1"]
     };
@@ -200,20 +200,15 @@ describe("AI posting pipeline baseline", () => {
     });
 
     expect(gate.status).toBe("ready");
-    const decision = evaluateAutomationPolicy({
+    const decision = evaluateAutonomousPublishingPolicy({
       account: withRealPostingEnabled(accountByKey("zh-tech")),
       candidate: gate.status === "ready" ? gate.candidate : undefined,
       context: basePolicyContext()
     });
-    expect(decision).toMatchObject({
-      outcome: "human_review",
-      route: "telegram_human_gate",
-      candidateId: draft.id
-    });
-    expect(decision.reasons.map((reason) => reason.code)).toContain("long_post_requires_human_review");
+    expect(decision.decision).toMatchObject({ outcome: "skip", reason: "post_too_long", candidateId: draft.id });
   });
 
-  it("blocks extreme drafts that are too long for manual review", () => {
+  it("blocks extreme drafts before policy", () => {
     const { inputPackage } = buildDraftInputPackage();
     const draft: AiPostingDraft = {
       id: "draft-extreme-long-1",
@@ -221,7 +216,7 @@ describe("AI posting pipeline baseline", () => {
       accountKey: inputPackage.account.accountKey,
       topicId: inputPackage.topic.id,
       postText: `AI ${"很长".repeat(12_501)}`,
-      urls: [],
+      verificationUrls: [],
       topicTags: ["AI"],
       evidenceIds: ["material-hot-post-1"]
     };
@@ -285,7 +280,7 @@ describe("AI posting pipeline baseline", () => {
     expect(gate.status === "blocked" ? gate.reasons.map((reason) => reason.code) : []).toContain("recent_duplicate");
   });
 
-  it("feeds ready candidates into the automation policy schema", () => {
+  it("feeds ready candidates into the autonomous policy schema", () => {
     const { account, inputPackage } = buildDraftInputPackage();
     const draft = naturalDraft(inputPackage);
     const gate = evaluateDraftForPosting({
@@ -294,17 +289,13 @@ describe("AI posting pipeline baseline", () => {
     });
 
     expect(gate.status).toBe("ready");
-    const decision = evaluateAutomationPolicy({
+    const decision = evaluateAutonomousPublishingPolicy({
       account: withRealPostingEnabled(account),
       candidate: gate.status === "ready" ? gate.candidate : undefined,
       context: basePolicyContext()
     });
 
-    expect(decision).toMatchObject({
-      outcome: "auto_post",
-      route: "x_official_auto",
-      candidateId: draft.id
-    });
+    expect(decision.decision).toMatchObject({ outcome: "publish", candidateId: draft.id });
   });
 
   it("records draft runs, evidence refs, and audit events without storing prompt plaintext", () => {

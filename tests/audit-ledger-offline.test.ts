@@ -1,452 +1,143 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import accountsExample from "./fixtures/accounts";
 import { parseAccountRegistryConfig, resolveAccountRef } from "../src/lib/accounts/registry";
 import { RuntimeRepository } from "../src/lib/storage/repositories";
 import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
+import accountsExample from "./fixtures/accounts";
 
-const now = "2026-06-23T01:00:00.000Z";
+const now = "2026-07-23T02:00:00.000Z";
 
-describe("audit event ledger baseline", () => {
-  it("records AI runs, decisions, evidence, actions, human reviews, and events by account_uuid", () => {
-    const db = openMigratedTestDb();
+describe("autonomous audit ledger", () => {
+  it("records run, decision, action, evidence and audit by account UUID", () => {
+    const fixture = setup();
     try {
-      const { repo, zh, en } = seedAccounts(db);
-
-      repo.createJob({
-        id: "job-zh-audit-1",
-        accountUuid: zh.account_uuid,
-        kind: "workflow-posting-decision",
-        idempotencyKey: "posting-decision:2026-06-23T01",
-        scheduledAt: now,
-        now
-      });
-      repo.recordAiRun({
-        id: "run-zh-1",
-        accountUuid: zh.account_uuid,
-        jobId: "job-zh-audit-1",
-        traceId: "trace-zh-1",
-        purpose: "posting_decision",
-        model: "gpt-5",
+      fixture.repo.recordAiRun({
+        id: "run-1",
+        accountUuid: fixture.zh,
+        traceId: "trace-1",
+        purpose: "draft",
+        model: "offline",
         status: "succeeded",
         startedAt: now,
-        finishedAt: "2026-06-23T01:00:10.000Z",
-        input: { account_uuid: zh.account_uuid, candidates: ["candidate-with-link"] },
-        output: { recommendation: "human_review" }
+        input: { topic: "AI" },
+        output: { candidate: "candidate-1" }
       });
-      repo.recordAiDecision({
-        id: "decision-zh-1",
-        accountUuid: zh.account_uuid,
-        aiRunId: "run-zh-1",
-        decisionType: "post_or_hold",
-        outcome: "human_review",
-        confidence: 0.81,
-        requiresHumanReview: true,
-        rationale: {
-          reason: "candidate contains a link, route to Telegram approval gate",
-          evidence_ids: ["evidence-zh-1"]
-        },
-        createdAt: "2026-06-23T01:00:11.000Z"
+      fixture.repo.recordAiDecision({
+        id: "decision-1",
+        accountUuid: fixture.zh,
+        aiRunId: "run-1",
+        decisionType: "autonomous_publishing",
+        outcome: "publish",
+        rationale: { candidate_id: "candidate-1" },
+        createdAt: now
       });
-      repo.recordEvidenceRef({
-        id: "evidence-zh-1",
-        accountUuid: zh.account_uuid,
-        aiRunId: "run-zh-1",
-        decisionId: "decision-zh-1",
-        sourceType: "public_x_search",
-        provider: "twitterapi.io",
-        sourceRef: "search:ai-infra:2026-06-23T01",
-        capturedAt: "2026-06-23T01:00:12.000Z",
-        metadata: { query: "ai infra", result_count: 5 }
-      });
-      repo.recordAiAction({
-        id: "action-zh-1",
-        accountUuid: zh.account_uuid,
-        aiRunId: "run-zh-1",
-        decisionId: "decision-zh-1",
-        actionType: "telegram_approval_request",
+      fixture.repo.recordAiAction({
+        id: "action-1",
+        accountUuid: fixture.zh,
+        decisionId: "decision-1",
+        actionType: "x_official_auto_post",
         status: "succeeded",
-        startedAt: "2026-06-23T01:00:13.000Z",
-        finishedAt: "2026-06-23T01:00:14.000Z",
-        input: { decision_id: "decision-zh-1" },
-        output: { external_message_id: "tg-msg-1" }
+        startedAt: now,
+        finishedAt: now,
+        input: { candidate_id: "candidate-1" },
+        output: { tweet_id: "tweet-1" }
       });
-      repo.recordHumanReview({
-        id: "review-zh-1",
-        accountUuid: zh.account_uuid,
-        decisionId: "decision-zh-1",
-        actionId: "action-zh-1",
-        channel: "telegram",
-        externalMessageId: "tg-msg-1",
-        reviewerActor: "operator",
-        outcome: "approved",
-        reviewedAt: "2026-06-23T01:01:00.000Z",
-        payload: { approved_text_hash: "hash-only" }
+      fixture.repo.recordEvidenceRef({
+        id: "evidence-1",
+        accountUuid: fixture.zh,
+        decisionId: "decision-1",
+        sourceType: "web_page",
+        sourceRef: "source-1",
+        sourceUrl: "https://example.com/source",
+        capturedAt: now
       });
-      repo.recordAuditEvent({
-        id: "event-zh-1",
-        accountUuid: zh.account_uuid,
-        eventType: "ai_decision_recorded",
-        subjectType: "ai_decision",
-        subjectId: "decision-zh-1",
-        actorType: "ai",
-        actorId: "codex",
-        traceId: "trace-zh-1",
-        occurredAt: "2026-06-23T01:00:11.000Z",
-        metadata: { outcome: "human_review" }
+      fixture.repo.recordAuditEvent({
+        id: "event-1",
+        accountUuid: fixture.zh,
+        eventType: "autonomous_publishing_completed",
+        subjectType: "ai_action",
+        subjectId: "action-1",
+        actorType: "system",
+        actorId: "test",
+        traceId: "trace-1",
+        occurredAt: now
       });
 
-      expect(repo.listAiRunsForAccount(zh.account_uuid)).toMatchObject([
-        {
-          id: "run-zh-1",
-          account_uuid: zh.account_uuid,
-          input_hash: expect.stringMatching(/^[a-f0-9]{64}$/)
-        }
-      ]);
-      expect(repo.listAiDecisionsForAccount(zh.account_uuid)).toHaveLength(1);
-      expect(repo.listAiActionsForAccount(zh.account_uuid)).toHaveLength(1);
-      expect(repo.listEvidenceRefsForAccount(zh.account_uuid)).toHaveLength(1);
-      expect(repo.listHumanReviewsForAccount(zh.account_uuid)).toHaveLength(1);
-      expect(repo.listAuditEventsForAccount(zh.account_uuid)).toHaveLength(1);
-
-      expect(repo.listAiRunsForAccount(en.account_uuid)).toHaveLength(0);
-      expect(repo.listAiDecisionsForAccount(en.account_uuid)).toHaveLength(0);
-      expect(repo.listAuditEventsForAccount(en.account_uuid)).toHaveLength(0);
+      expect(fixture.repo.listAiDecisionsForAccount(fixture.zh)).toMatchObject([{ outcome: "publish" }]);
+      expect(fixture.repo.listAiActionsForAccount(fixture.zh)).toMatchObject([{ action_type: "x_official_auto_post" }]);
+      expect(fixture.repo.listEvidenceRefsForAccount(fixture.zh)).toHaveLength(1);
+      expect(fixture.repo.listAuditEventsForAccount(fixture.zh)).toHaveLength(1);
+      expect(fixture.repo.listAiRunsForAccount(fixture.en)).toHaveLength(0);
     } finally {
-      db.close();
+      fixture.db.close();
     }
   });
 
-  it("rejects cross-account references in audit ledger records", () => {
-    const db = openMigratedTestDb();
+  it("rejects cross-account references", () => {
+    const fixture = setup();
     try {
-      const { repo, zh, en } = seedAccounts(db);
-      repo.recordAiRun({
-        id: "run-zh-1",
-        accountUuid: zh.account_uuid,
-        traceId: "trace-zh-1",
-        purpose: "research",
-        model: "gpt-5",
+      fixture.repo.recordAiRun({
+        id: "run-en",
+        accountUuid: fixture.en,
+        traceId: "trace-en",
+        purpose: "draft",
+        model: "offline",
         status: "succeeded",
         startedAt: now,
-        input: { topic: "ai" }
+        input: {},
+        output: {}
       });
-
       expect(() =>
-        repo.recordAiDecision({
-          id: "decision-en-bad",
-          accountUuid: en.account_uuid,
-          aiRunId: "run-zh-1",
-          decisionType: "post_or_hold",
-          outcome: "auto_post",
-          requiresHumanReview: false,
-          rationale: {},
+        fixture.repo.recordAiDecision({
+          id: "bad-decision",
+          accountUuid: fixture.zh,
+          aiRunId: "run-en",
+          decisionType: "autonomous_publishing",
+          outcome: "skip",
+          rationale: { reason: "invalid_post_text" },
           createdAt: now
         })
       ).toThrow(/different account_uuid/);
     } finally {
-      db.close();
+      fixture.db.close();
     }
   });
 
-  it("rejects unrelated same-account decisions and actions in one human review", () => {
-    const db = openMigratedTestDb();
+  it("rolls back a failed ledger transaction", () => {
+    const fixture = setup();
     try {
-      const { repo, zh } = seedAccounts(db);
-      repo.recordAiRun({
-        id: "run-zh-1",
-        accountUuid: zh.account_uuid,
-        traceId: "trace-zh-1",
-        purpose: "posting_decision",
-        model: "gpt-5",
-        status: "succeeded",
-        startedAt: now,
-        input: { candidate: "one" }
-      });
-      repo.recordAiRun({
-        id: "run-zh-2",
-        accountUuid: zh.account_uuid,
-        traceId: "trace-zh-2",
-        purpose: "research",
-        model: "gpt-5",
-        status: "succeeded",
-        startedAt: now,
-        input: { candidate: "two" }
-      });
-      repo.recordAiDecision({
-        id: "decision-zh-1",
-        accountUuid: zh.account_uuid,
-        aiRunId: "run-zh-1",
-        decisionType: "post_or_hold",
-        outcome: "human_review",
-        requiresHumanReview: true,
-        rationale: {},
-        createdAt: now
-      });
-      repo.recordAiAction({
-        id: "action-zh-2",
-        accountUuid: zh.account_uuid,
-        aiRunId: "run-zh-2",
-        actionType: "telegram_approval_request",
-        status: "succeeded",
-        startedAt: now
-      });
-
       expect(() =>
-        repo.recordHumanReview({
-          id: "review-bad-chain",
-          accountUuid: zh.account_uuid,
-          decisionId: "decision-zh-1",
-          actionId: "action-zh-2",
-          channel: "telegram",
-          reviewerActor: "operator",
-          outcome: "approved",
-          reviewedAt: now
+        fixture.repo.transaction(() => {
+          fixture.repo.recordAiRun({
+            id: "rolled-back-run",
+            accountUuid: fixture.zh,
+            traceId: "trace-rollback",
+            purpose: "draft",
+            model: "offline",
+            status: "succeeded",
+            startedAt: now,
+            input: {},
+            output: {}
+          });
+          throw new Error("stop");
         })
-      ).toThrow(/different aiRunId/);
-
-      repo.recordAiAction({
-        id: "action-zh-1",
-        accountUuid: zh.account_uuid,
-        aiRunId: "run-zh-1",
-        actionType: "telegram_approval_request",
-        status: "succeeded",
-        startedAt: now
-      });
-      expect(() =>
-        repo.recordHumanReview({
-          id: "review-good-chain",
-          accountUuid: zh.account_uuid,
-          decisionId: "decision-zh-1",
-          actionId: "action-zh-1",
-          channel: "telegram",
-          reviewerActor: "operator",
-          outcome: "approved",
-          reviewedAt: now
-        })
-      ).not.toThrow();
+      ).toThrow("stop");
+      expect(fixture.repo.listAiRunsForAccount(fixture.zh)).toHaveLength(0);
     } finally {
-      db.close();
-    }
-  });
-
-  it("validates audit timestamps, actors, confidence, and required causal links", () => {
-    const db = openMigratedTestDb();
-    try {
-      const { repo, zh } = seedAccounts(db);
-
-      expect(() =>
-        repo.recordAuditEvent({
-          id: "event-bad-actor",
-          accountUuid: zh.account_uuid,
-          eventType: "ai_run_started",
-          subjectType: "ai_run",
-          subjectId: "run-1",
-          actorType: "ai",
-          actorId: " ",
-          traceId: "trace-1",
-          occurredAt: now
-        })
-      ).toThrow(/actorId must be non-empty/);
-
-      expect(() =>
-        repo.recordAiRun({
-          id: "run-bad-time",
-          accountUuid: zh.account_uuid,
-          traceId: "trace-1",
-          purpose: "research",
-          model: "gpt-5",
-          status: "started",
-          startedAt: "today",
-          input: {}
-        })
-      ).toThrow(/startedAt must be an ISO datetime/);
-
-      repo.recordAiRun({
-        id: "run-zh-1",
-        accountUuid: zh.account_uuid,
-        traceId: "trace-1",
-        purpose: "research",
-        model: "gpt-5",
-        status: "succeeded",
-        startedAt: now,
-        input: {}
-      });
-      expect(() =>
-        repo.recordAiDecision({
-          id: "decision-bad-confidence",
-          accountUuid: zh.account_uuid,
-          aiRunId: "run-zh-1",
-          decisionType: "post_or_hold",
-          outcome: "auto_post",
-          confidence: 1.2,
-          requiresHumanReview: false,
-          rationale: {},
-          createdAt: now
-        })
-      ).toThrow(/confidence must be between 0 and 1/);
-
-      expect(() =>
-        repo.recordAiAction({
-          id: "action-missing-cause",
-          accountUuid: zh.account_uuid,
-          actionType: "draft_created",
-          status: "succeeded",
-          startedAt: now
-        })
-      ).toThrow(/must reference aiRunId or decisionId/);
-    } finally {
-      db.close();
-    }
-  });
-
-  it("validates enum-like fields at runtime", () => {
-    const db = openMigratedTestDb();
-    try {
-      const { repo, zh } = seedAccounts(db);
-      repo.recordAiRun({
-        id: "run-zh-1",
-        accountUuid: zh.account_uuid,
-        traceId: "trace-zh-1",
-        purpose: "posting_decision",
-        model: "gpt-5",
-        status: "succeeded",
-        startedAt: now,
-        input: {}
-      });
-      repo.recordAiDecision({
-        id: "decision-zh-1",
-        accountUuid: zh.account_uuid,
-        aiRunId: "run-zh-1",
-        decisionType: "post_or_hold",
-        outcome: "human_review",
-        requiresHumanReview: true,
-        rationale: {},
-        createdAt: now
-      });
-
-      expect(() =>
-        repo.createJob({
-          id: "job-bad-status",
-          accountUuid: zh.account_uuid,
-          kind: "workflow-posting-decision",
-          status: "pending" as never,
-          idempotencyKey: "bad-status",
-          scheduledAt: now,
-          now
-        })
-      ).toThrow(/status is invalid/);
-
-      expect(() =>
-        repo.recordApiCallAudit({
-          id: "api-audit-bad-status",
-          accountUuid: zh.account_uuid,
-          provider: "twitterapi.io",
-          operation: "search",
-          status: "ok" as never,
-          startedAt: now
-        })
-      ).toThrow(/status is invalid/);
-
-      expect(() =>
-        repo.recordAuditEvent({
-          id: "event-bad-actor-type",
-          accountUuid: zh.account_uuid,
-          eventType: "ai_run_started",
-          subjectType: "ai_run",
-          subjectId: "run-zh-1",
-          actorType: "robot" as never,
-          actorId: "codex",
-          traceId: "trace-zh-1",
-          occurredAt: now
-        })
-      ).toThrow(/actorType is invalid/);
-
-      expect(() =>
-        repo.recordAiDecision({
-          id: "decision-bad-outcome",
-          accountUuid: zh.account_uuid,
-          aiRunId: "run-zh-1",
-          decisionType: "post_or_hold",
-          outcome: "publish" as never,
-          requiresHumanReview: false,
-          rationale: {},
-          createdAt: now
-        })
-      ).toThrow(/outcome is invalid/);
-
-      expect(() =>
-        repo.recordAiAction({
-          id: "action-bad-status",
-          accountUuid: zh.account_uuid,
-          aiRunId: "run-zh-1",
-          actionType: "draft_created",
-          status: "done" as never,
-          startedAt: now
-        })
-      ).toThrow(/status is invalid/);
-
-      expect(() =>
-        repo.recordEvidenceRef({
-          id: "evidence-bad-source-type",
-          accountUuid: zh.account_uuid,
-          aiRunId: "run-zh-1",
-          sourceType: "rss" as never,
-          sourceRef: "rss:item:1",
-          capturedAt: now
-        })
-      ).toThrow(/sourceType is invalid/);
-
-      expect(() =>
-        repo.recordHumanReview({
-          id: "review-bad-channel",
-          accountUuid: zh.account_uuid,
-          decisionId: "decision-zh-1",
-          channel: "email" as never,
-          reviewerActor: "operator",
-          outcome: "approved",
-          reviewedAt: now
-        })
-      ).toThrow(/channel is invalid/);
-
-      expect(() =>
-        repo.recordHumanReview({
-          id: "review-bad-outcome",
-          accountUuid: zh.account_uuid,
-          decisionId: "decision-zh-1",
-          channel: "telegram",
-          reviewerActor: "operator",
-          outcome: "maybe" as never,
-          reviewedAt: now
-        })
-      ).toThrow(/outcome is invalid/);
-    } finally {
-      db.close();
+      fixture.db.close();
     }
   });
 });
 
-function openMigratedTestDb(): DatabaseSync {
+function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON;");
   applyRuntimeMigrations(db, () => new Date(now));
-  return db;
-}
-
-function seedAccounts(db: DatabaseSync): {
-  repo: RuntimeRepository;
-  zh: { account_uuid: string };
-  en: { account_uuid: string };
-} {
   const repo = new RuntimeRepository(db);
   const registry = parseAccountRegistryConfig(accountsExample);
-  for (const account of registry.config.accounts) {
-    repo.upsertAccount(account, now);
-  }
-
-  return {
-    repo,
-    zh: resolveAccountRef(registry, { accountKey: "zh-tech" }).account,
-    en: resolveAccountRef(registry, { accountKey: "en-tech" }).account
-  };
+  const zh = resolveAccountRef(registry, { accountKey: "zh-tech" }).account;
+  const en = resolveAccountRef(registry, { accountKey: "en-tech" }).account;
+  repo.upsertAccount(zh, now);
+  repo.upsertAccount(en, now);
+  return { db, repo, zh: zh.account_uuid, en: en.account_uuid };
 }

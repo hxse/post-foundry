@@ -19,7 +19,7 @@ const promptText = "账号方向：AI、open_source。\n发帖原则：自然、
 const draftOutput = {
   draft_id: "draft-codex-1",
   post_text: "AI 工具真正有价值的地方，是把一次判断变成下一次能复用的流程。",
-  urls: [],
+  verification_urls: [],
   topic_tags: ["AI"],
   evidence_ids: ["public-x:tweet-ai-1"],
   internal_notes: "codex offline fixture"
@@ -39,7 +39,7 @@ describe("Codex CLI draft generator", () => {
         invocations.push(invocation);
         const schemaPath = invocation.args[invocation.args.indexOf("--output-schema") + 1];
         const schema = JSON.parse(await readFile(schemaPath, "utf8")) as { required: string[] };
-        expect(schema.required).toEqual(["draft_id", "post_text", "urls", "topic_tags", "evidence_ids", "internal_notes"]);
+        expect(schema.required).toEqual(["draft_id", "post_text", "verification_urls", "topic_tags", "evidence_ids", "internal_notes"]);
         return okJsonl({ hidden: "thread metadata is ignored" }, draftOutput, { input_tokens: 120, output_tokens: 30 });
       }
     });
@@ -324,7 +324,7 @@ function inputPackage(accountKey: string): DraftRunInputPackage {
       forbidFormattedExternalPost: true,
       requireEvidenceIds: true,
       requireRecentDuplicateCheck: true,
-      linkHandling: "links_route_to_human_review_downstream"
+      linkHandling: "verification_urls_are_metadata_only"
     }
   };
 }

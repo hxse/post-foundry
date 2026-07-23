@@ -77,10 +77,6 @@ describe("production run-once source context and topic integration", () => {
           twitterApiIoApiKey: "tw-real-key",
           xOfficialAccessToken: "x-real-token"
         },
-        telegramCredentials: {
-          botToken: "123456:telegram-real-token",
-          notificationChannelChatId: "@post_foundry_ops"
-        },
         checkCodexRuntime: () => readyCodexRuntime(),
         loadPrompt: () => {
           promptLoads += 1;
@@ -108,7 +104,6 @@ describe("production run-once source context and topic integration", () => {
         accountKey: "zh-tech",
         twitterApiIoApiKey: "tw-real-key"
       },
-      telegramCredentials: {},
       checkCodexRuntime: () => readyCodexRuntime(),
       loadPrompt: () => {
         promptLoads += 1;
@@ -123,7 +118,7 @@ describe("production run-once source context and topic integration", () => {
       promptSha256: sha256(promptText)
     });
     expect(result.checks.map((check) => check.key)).not.toEqual(
-      expect.arrayContaining(["real_posting_enabled", "x_official_access_token", "telegram_bot_token", "telegram_notification_channel"])
+      expect.arrayContaining(["real_posting_enabled", "x_official_access_token"])
     );
     expect(promptLoads).toBe(1);
   });
@@ -140,10 +135,6 @@ describe("production run-once source context and topic integration", () => {
           accountKey: "zh-tech",
           twitterApiIoApiKey: "replace-with-twitterapi-io-api-key",
           xOfficialAccessToken: "replace-with-x-oauth-access-token"
-        },
-        telegramCredentials: {
-          botToken: "replace-with-telegram-bot-token",
-          notificationChannelChatId: "@replace_with_channel_username_or_-100_channel_id"
         },
         checkCodexRuntime: () => readyCodexRuntime(),
         loadPrompt: () => {
@@ -410,11 +401,8 @@ function productionLaunchConfig(): typeof accountsExample {
 function productionProfile() {
   return {
     posting: {
-      cadence_hours: 6,
-      daily_min: 3,
       daily_max: 4,
       cooldown_minutes: 90,
-      require_approval: false,
       real_posting_enabled: true
     },
     source: {

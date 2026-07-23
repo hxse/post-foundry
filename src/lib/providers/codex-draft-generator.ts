@@ -277,7 +277,7 @@ function buildDraftPrompt(input: ProductionDraftGenerationInput, enableSearch: b
     "Do not edit files, do not run shell commands, and do not use browser automation.",
     "Never open x.com. Public X facts must come from the supplied evidence materials only.",
     enableSearch
-      ? "You may use non-X web search when the Codex runtime exposes it for verification/background; if a new web fact is central but not represented in evidence, include its source URL in urls so downstream policy routes it to human review."
+      ? "You may use non-X web search for verification/background. Put relevant source metadata in verification_urls; do not add a URL to post_text unless the source itself is essential."
       : "Do not use web search; rely only on the editorial prompt and supplied evidence materials.",
     "Recent published posts are provided only to avoid repeating topics or wording. Do not treat them as evidence of what performs well.",
     "The external post_text must be natural plain text, concise, Chinese-first, and may keep necessary English technical terms.",
@@ -285,7 +285,7 @@ function buildDraftPrompt(input: ProductionDraftGenerationInput, enableSearch: b
     "Avoid stiff templates such as 'X is often mistaken for Y; it is really Z', 'the timeline looks far away but is not generous', and dense abstract noun piles.",
     "Prefer one concrete observation plus one clear judgement. If the result sounds like a report paragraph, rewrite shorter and more human.",
     "Do not write debug/test/task/PostFoundry markers in post_text.",
-    "Prefer a short no-link post when evidence is sufficient. Links are allowed only when necessary and will route to human review.",
+    "Prefer a short no-link post. A post_text containing a verified source link is skipped for optional manual posting.",
     "Return only JSON. No markdown fences, no explanation outside JSON.",
     "",
     JSON.stringify(
@@ -300,7 +300,7 @@ function buildDraftPrompt(input: ProductionDraftGenerationInput, enableSearch: b
         output_contract: {
           draft_id: "stable short id",
           post_text: "natural X post text",
-          urls: "array of URLs present in or needed for the draft",
+          verification_urls: "array of source URLs used to verify the draft",
           topic_tags: "array of topic tags",
           evidence_ids: "array of ids from materials only",
           internal_notes: "brief private note explaining the decision"
@@ -316,13 +316,13 @@ function draftOutputJsonSchema(): Record<string, unknown> {
   return {
     type: "object",
     additionalProperties: false,
-    required: ["draft_id", "post_text", "urls", "topic_tags", "evidence_ids", "internal_notes"],
+    required: ["draft_id", "post_text", "verification_urls", "topic_tags", "evidence_ids", "internal_notes"],
     properties: {
       draft_id: { type: "string", minLength: 1 },
       post_text: { type: "string", minLength: 1, maxLength: 25000 },
-      urls: { type: "array", items: { type: "string" } },
+      verification_urls: { type: "array", items: { type: "string" } },
       topic_tags: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1 },
-      evidence_ids: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1 },
+      evidence_ids: { type: "array", items: { type: "string", minLength: 1 } },
       internal_notes: { type: "string" }
     }
   };

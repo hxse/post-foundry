@@ -17,7 +17,6 @@ export type RuntimeHealthSnapshot = {
     ai_decisions: number;
     ai_actions: number;
     evidence_refs: number;
-    human_reviews: number;
   };
 };
 
@@ -37,8 +36,7 @@ export function buildRuntimeHealthSnapshot(db: RuntimeDatabase, repo: RuntimeRep
       ai_runs: repo.countRows("ai_runs"),
       ai_decisions: repo.countRows("ai_decisions"),
       ai_actions: repo.countRows("ai_actions"),
-      evidence_refs: repo.countRows("evidence_refs"),
-      human_reviews: repo.countRows("human_reviews")
+      evidence_refs: repo.countRows("evidence_refs")
     }
   };
 }

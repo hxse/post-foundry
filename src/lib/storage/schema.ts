@@ -151,7 +151,6 @@ export const aiDecisions = sqliteTable(
     decisionType: text("decision_type").notNull(),
     outcome: text("outcome").notNull(),
     confidence: real("confidence"),
-    requiresHumanReview: integer("requires_human_review", { mode: "boolean" }).notNull(),
     rationaleJson: text("rationale_json").notNull(),
     createdAt: text("created_at").notNull()
   },
@@ -205,28 +204,6 @@ export const evidenceRefs = sqliteTable(
   ]
 );
 
-export const humanReviews = sqliteTable(
-  "human_reviews",
-  {
-    id: text("id").primaryKey(),
-    accountUuid: text("account_uuid").notNull(),
-    decisionId: text("decision_id"),
-    actionId: text("action_id"),
-    channel: text("channel").notNull(),
-    externalMessageId: text("external_message_id"),
-    reviewerActor: text("reviewer_actor").notNull(),
-    outcome: text("outcome").notNull(),
-    reviewedAt: text("reviewed_at").notNull(),
-    note: text("note"),
-    payloadJson: text("payload_json").notNull()
-  },
-  (table) => [
-    index("human_reviews_account_uuid_idx").on(table.accountUuid),
-    index("human_reviews_decision_id_idx").on(table.decisionId),
-    index("human_reviews_action_id_idx").on(table.actionId)
-  ]
-);
-
 export const runtimeSchema = {
   schemaMigrations,
   accounts,
@@ -239,8 +216,7 @@ export const runtimeSchema = {
   aiRuns,
   aiDecisions,
   aiActions,
-  evidenceRefs,
-  humanReviews
+  evidenceRefs
 };
 
 export type RuntimeSchema = typeof runtimeSchema;

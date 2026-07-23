@@ -61,8 +61,7 @@ describe("production v0 operation loop", () => {
           source_collection_status: "succeeded",
           draft_id: "draft-prod-auto-1",
           draft_gate_status: "ready",
-          policy_outcome: "auto_post",
-          policy_route: "x_official_auto",
+          policy_outcome: "publish",
           final_action_kind: "x_auto_post",
           tweet_id: "tweet-prod-1",
           post_readback_status: "confirmed",
@@ -86,7 +85,7 @@ describe("production v0 operation loop", () => {
 
       const runs = repo.listAiRunsForAccount(account.account_uuid);
       expect(runs.map((run) => run.purpose)).toEqual(
-        expect.arrayContaining(["public_x_source_collection", "topic_radar_selection", "source_context_ingestion", "ai_posting_draft", "automation_policy"])
+        expect.arrayContaining(["public_x_source_collection", "topic_radar_selection", "source_context_ingestion", "ai_posting_draft", "autonomous_publishing"])
       );
       expect(JSON.stringify(runs)).not.toContain(promptText);
       expect(JSON.stringify(runs)).toContain(sha256(promptText));
@@ -99,8 +98,7 @@ describe("production v0 operation loop", () => {
       );
       expect(repo.listAiDecisionsForAccount(account.account_uuid)).toMatchObject([
         {
-          outcome: "auto_post",
-          requires_human_review: 0
+          outcome: "publish"
         }
       ]);
       expect(repo.listAiActionsForAccount(account.account_uuid)).toMatchObject([
@@ -114,7 +112,7 @@ describe("production v0 operation loop", () => {
           "topic_selected",
           "source_context_built",
           "ai_draft_created",
-          "automation_policy_decided",
+          "autonomous_publishing_decided",
           "x_official_auto_post_created",
           "x_post_readback_confirmed"
         ])
@@ -186,13 +184,11 @@ describe("production v0 operation loop", () => {
         outcome: "completed",
         finalAction: "draft_preview_noop",
         summary: {
-          policy_outcome: "auto_post",
-          policy_route: "x_official_auto",
+          policy_outcome: "publish",
           final_action_kind: "draft_preview",
           preview_candidate_id: "draft-prod-preview-1",
           preview_post_text: draftOutput.post_text,
-          preview_policy_outcome: "auto_post",
-          preview_policy_route: "x_official_auto"
+          preview_policy_outcome: "publish"
         }
       });
       expect(publicX.calls).toEqual([{ query: "AI", limit: 2 }]);
@@ -210,7 +206,7 @@ describe("production v0 operation loop", () => {
       );
       expect(repo.listApiCallAuditForAccount(account.account_uuid).map((audit) => audit.operation)).not.toContain("public_x_post_readback");
       expect(repo.listAuditEventsForAccount(account.account_uuid).map((event) => event.event_type)).toEqual(
-        expect.arrayContaining(["automation_policy_decided", "debug_draft_preview_created"])
+        expect.arrayContaining(["autonomous_publishing_decided", "debug_draft_preview_created"])
       );
     } finally {
       db.close();
@@ -334,7 +330,7 @@ describe("production v0 operation loop", () => {
     }
   });
 
-  it("routes link drafts to Telegram human notification without X posting", async () => {
+  it("skips a verified-link draft and sends a selective notification without X posting", async () => {
     const dir = await tempDir();
     const db = openMigratedTestDb();
     try {
@@ -357,8 +353,8 @@ describe("production v0 operation loop", () => {
           publicXProvider: fakePublicXProvider(),
           draftGenerator: fakeDraftGenerator({
             draft_id: "draft-prod-link-1",
-            post_text: "AI 工作流的讨论可以先看这份资料：https://example.com/ai-workflow",
-            urls: ["https://example.com/ai-workflow"],
+            post_text: "AI 工作流的讨论可以先看这份资料：https://x.com/ai_builder/status/tweet-ai-1",
+            verification_urls: ["https://x.com/ai_builder/status/tweet-ai-1"],
             topic_tags: ["AI"],
             evidence_ids: ["public-x:tweet-ai-1"],
             internal_notes: "link branch"
@@ -372,21 +368,25 @@ describe("production v0 operation loop", () => {
       });
 
       expect(result).toMatchObject({
-        outcome: "completed",
-        finalAction: "telegram_notification_sent",
+        outcome: "skipped",
+        finalAction: "production_skip",
         summary: {
-          policy_outcome: "human_review",
-          policy_route: "telegram_human_gate",
-          final_action_kind: "telegram_notification",
+          policy_outcome: "skip",
+          skip_reason: "manual_publish_recommended",
+          final_action_kind: "production_skip",
           telegram_delivery_status: "sent"
         }
       });
       expect(autoPoster.posts).toHaveLength(0);
       expect(notifier.messages).toHaveLength(1);
-      expect(notifier.messages[0].text).toContain("https://example.com/ai-workflow");
+      expect(notifier.messages[0].text).toContain("https://x.com/ai_builder/status/tweet-ai-1");
       expect(repo.listAiActionsForAccount(account.account_uuid)).toMatchObject([
         {
-          action_type: "telegram_notification_sent",
+          action_type: "production_skip",
+          status: "skipped"
+        },
+        {
+          action_type: "telegram_selective_notification",
           status: "succeeded"
         }
       ]);
@@ -420,7 +420,7 @@ describe("production v0 operation loop", () => {
           draftGenerator: fakeDraftGenerator({
             draft_id: "draft-prod-blocked-1",
             post_text: "结论：\n- AI 工作流需要记录判断\n- 再复盘结果",
-            urls: [],
+            verification_urls: [],
             topic_tags: ["AI"],
             evidence_ids: ["public-x:tweet-ai-1"],
             internal_notes: "formatted branch"
@@ -435,10 +435,10 @@ describe("production v0 operation loop", () => {
 
       expect(result).toMatchObject({
         outcome: "skipped",
-        finalAction: "draft_gate_blocked",
+        finalAction: "production_skip",
         summary: {
           draft_gate_status: "blocked",
-          final_action_kind: "draft_blocked"
+          final_action_kind: "production_skip"
         }
       });
       expect(autoPoster.posts).toHaveLength(0);
@@ -446,7 +446,7 @@ describe("production v0 operation loop", () => {
       expect(repo.listAiDecisionsForAccount(account.account_uuid)).toHaveLength(0);
       expect(repo.listAiActionsForAccount(account.account_uuid)).toMatchObject([
         {
-          action_type: "draft_gate_blocked",
+          action_type: "production_skip",
           status: "skipped"
         }
       ]);
@@ -481,7 +481,7 @@ describe("production v0 operation loop", () => {
             draftGenerator: fakeDraftGenerator({
               draft_id: "draft-prod-parse-failed-1",
               post_text: "AI 判断需要证据，但证据引用也必须能被回放。",
-              urls: [],
+              verification_urls: [],
               topic_tags: ["AI"],
               evidence_ids: ["missing-evidence-id"],
               internal_notes: "invalid evidence branch"
@@ -525,7 +525,7 @@ describe("production v0 operation loop", () => {
     }
   });
 
-  it("records policy terminal noop for rejected drafts", async () => {
+  it("records a normal policy skip for ineligible drafts", async () => {
     const dir = await tempDir();
     const db = openMigratedTestDb();
     try {
@@ -538,7 +538,7 @@ describe("production v0 operation loop", () => {
       const result = await runOnlineOperationOnce({
         accountKey: "zh-tech",
         lockDir: dir,
-        traceId: "trace-prod-v0-reject-1",
+        traceId: "trace-prod-v0-skip-1",
         now: fixedNow(now),
         enableHeartbeat: false,
         operation: createProductionOperationExecutor({
@@ -547,12 +547,12 @@ describe("production v0 operation loop", () => {
           accountKey: "zh-tech",
           publicXProvider: fakePublicXProvider(),
           draftGenerator: fakeDraftGenerator({
-            draft_id: "draft-prod-reject-1",
+            draft_id: "draft-prod-skip-1",
             post_text: "politics 话题不应该混进这个账号。",
-            urls: [],
+            verification_urls: [],
             topic_tags: ["politics"],
             evidence_ids: ["public-x:tweet-ai-1"],
-            internal_notes: "reject branch"
+            internal_notes: "skip branch"
           }),
           autoPoster,
           notificationSender: notifier,
@@ -564,24 +564,23 @@ describe("production v0 operation loop", () => {
 
       expect(result).toMatchObject({
         outcome: "skipped",
-        finalAction: "policy_terminal_noop",
+        finalAction: "production_skip",
         summary: {
-          policy_outcome: "reject",
-          policy_route: "blocked",
-          final_action_kind: "policy_terminal"
+          policy_outcome: "skip",
+          skip_reason: "invalid_post_text",
+          final_action_kind: "production_skip"
         }
       });
       expect(autoPoster.posts).toHaveLength(0);
       expect(notifier.messages).toHaveLength(0);
       expect(repo.listAiDecisionsForAccount(account.account_uuid)).toMatchObject([
         {
-          outcome: "reject",
-          requires_human_review: 0
+          outcome: "skip"
         }
       ]);
       expect(repo.listAiActionsForAccount(account.account_uuid)).toMatchObject([
         {
-          action_type: "policy_terminal_noop",
+          action_type: "production_skip",
           status: "skipped"
         }
       ]);
@@ -628,10 +627,10 @@ describe("production v0 operation loop", () => {
 
       expect(result).toMatchObject({
         outcome: "skipped",
-        finalAction: "source_collection_skipped",
+        finalAction: "production_skip",
         summary: {
           source_collection_status: "skipped",
-          skipped_reason: "public_x_disabled"
+          skipped_reason: "no_source_materials"
         }
       });
       expect(publicX.calls).toHaveLength(0);
@@ -685,7 +684,7 @@ describe("production v0 operation loop", () => {
 
       expect(result).toMatchObject({
         outcome: "skipped",
-        finalAction: "source_collection_empty",
+        finalAction: "production_skip",
         summary: {
           source_collection_status: "succeeded",
           skipped_reason: "no_source_materials",
@@ -867,7 +866,7 @@ function naturalDraftOutput(draftId: string) {
   return {
     draft_id: draftId,
     post_text: "AI 产品能不能长期有用，常常取决于它有没有把一次判断变成下一次可以复用的流程。",
-    urls: [],
+    verification_urls: [],
     topic_tags: ["AI"],
     evidence_ids: ["public-x:tweet-ai-1"],
     internal_notes: "offline production fixture draft"

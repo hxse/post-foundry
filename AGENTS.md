@@ -44,6 +44,12 @@ The account prompt is the only persistent editorial state. Production must not d
 
 `prod-online-run-once` may accept a one-time operator prompt for a single manual run. Treat it as temporary context for source collection and drafting, not as persistent account strategy. Do not add one-time prompt support to the loop entrypoint.
 
+## Autonomous Publishing Boundary
+
+Production content decisions are only `publish` or `skip`; provider, parse, ledger, and X write errors are runner failures. Production must never create an approval task, wait for a Telegram reply, or track whether an operator later posts a candidate.
+
+Automatic X posting is allowed only for eligible no-link plain text within the short-post limit and account frequency guards. A body containing exactly one non-short URL from current-run verified source metadata must be skipped; it may produce a deduplicated, daily-limited Telegram candidate notification. Telegram is optional and best-effort, so missing credentials or notifier failure must not change the content decision, runner outcome, or exit code. Ordinary skips and one-off transient errors must not notify.
+
 ## Online And Cost-Bearing Runs
 
 在线测试、真实外部服务调用和可能计费的命令不得自动化运行。`debug-online-*`、`prod-online-*`、`debug-online-codex-smoke`、`codex exec` 真实模型调用、X OAuth token endpoint 调用、真实发帖、第三方 API 读回验证和任何 TwitterAPI.io / X official 在线请求，都只能在用户当前明确要求时手动执行。

@@ -106,7 +106,7 @@ const draftResultSchema = z
     accountKey: nonEmptyStringSchema,
     topicId: nonEmptyStringSchema,
     postText: nonEmptyStringSchema.max(25_000),
-    urls: z.array(z.string().trim().url()),
+    verificationUrls: z.array(z.string().trim().url()),
     topicTags: z.array(compactIdentifierSchema).min(1),
     evidenceIds: z.array(compactIdentifierSchema).min(1),
     internalNotes: z.string().trim().max(2_000).optional()
@@ -289,7 +289,7 @@ export function recordDraftLlmAdapterRun(input: RecordDraftLlmAdapterRunInput): 
         draft_id: result.draft.id,
         topic_id: result.draft.topicId,
         post_text_sha256: sha256(result.draft.postText),
-        urls: result.draft.urls,
+        verification_urls: result.draft.verificationUrls,
         topic_tags: result.draft.topicTags,
         evidence_ids: result.draft.evidenceIds,
         raw_output_sha256: result.rawOutputSha256,

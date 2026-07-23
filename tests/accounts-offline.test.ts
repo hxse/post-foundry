@@ -208,11 +208,8 @@ describe("account registry and config isolation", () => {
         join(root, "secrets", "profiles", "zh-tech.json"),
         JSON.stringify({
           posting: {
-            cadence_hours: 6,
-            daily_min: 3,
             daily_max: 4,
             cooldown_minutes: 90,
-            require_approval: false,
             real_posting_enabled: false
           },
           source: {
@@ -239,8 +236,56 @@ describe("account registry and config isolation", () => {
       expect(account.account_uuid).toBe(deriveAccountUuidFromAccountKey("zh-tech"));
       expect(account.account_key).toBe("zh-tech");
       expect(account.data_sources.public_x.max_requests_per_run).toBe(2);
+      expect(account.notifications.telegram.enabled).toBe(false);
       expect(account.topics.include).toEqual([]);
       expect(account.style.banned_phrases).toEqual(["smoke test", "PostFoundry"]);
+
+      await writeFile(
+        join(root, "secrets", "profiles", "zh-tech.json"),
+        JSON.stringify({
+          posting: { daily_max: 4, cooldown_minutes: 90, real_posting_enabled: false },
+          source: { max_requests_per_run: 2 },
+          notifications: {
+            telegram: {
+              enabled: true,
+              manual_candidate_daily_max: 2,
+              dedupe_hours: 24,
+              transient_failure_threshold: 3
+            }
+          }
+        }),
+        "utf8"
+      );
+      const enabled = await buildAccountRegistryFromSecrets({
+        cwd: root,
+        secrets: {
+          version: 1,
+          accounts: { "zh-tech": { profile_path: "secrets/profiles/zh-tech.json" } }
+        }
+      });
+      expect(resolveAccountRef(enabled, { accountKey: "zh-tech" }).account.notifications.telegram.enabled).toBe(true);
+
+      for (const legacyField of ["cadence_hours", "daily_min", "require_approval"]) {
+        await writeFile(
+          join(root, "secrets", "profiles", "zh-tech.json"),
+          JSON.stringify({
+            posting: {
+              daily_max: 4,
+              cooldown_minutes: 90,
+              real_posting_enabled: false,
+              [legacyField]: legacyField === "require_approval" ? false : 1
+            },
+            source: { max_requests_per_run: 2 }
+          }),
+          "utf8"
+        );
+        await expect(
+          buildAccountRegistryFromSecrets({
+            cwd: root,
+            secrets: { version: 1, accounts: { "zh-tech": { profile_path: "secrets/profiles/zh-tech.json" } } }
+          })
+        ).rejects.toMatchObject({ code: "invalid_request" });
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

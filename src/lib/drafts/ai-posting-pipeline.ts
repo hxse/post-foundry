@@ -59,7 +59,7 @@ export type DraftRunInputPackage = {
     forbidFormattedExternalPost: true;
     requireEvidenceIds: true;
     requireRecentDuplicateCheck: true;
-    linkHandling: "links_route_to_human_review_downstream";
+    linkHandling: "verification_urls_are_metadata_only";
   };
 };
 
@@ -69,7 +69,7 @@ export type AiPostingDraft = {
   accountKey: string;
   topicId: string;
   postText: string;
-  urls: string[];
+  verificationUrls: string[];
   topicTags: string[];
   evidenceIds: string[];
   internalNotes?: string;
@@ -117,7 +117,7 @@ export type RecordDraftRunInput = {
   actorId?: string;
 };
 
-const maxManualReviewPostTextLength = 25_000;
+const maxDraftPostTextLength = 25_000;
 const defaultDuplicateThreshold = 0.72;
 const nonEmptyStringSchema = z.string().trim().min(1);
 const isoDateTimeSchema = z.string().datetime();
@@ -193,17 +193,17 @@ const writableDraftRunInputPackageSchema = z.object({
     forbidFormattedExternalPost: z.literal(true),
     requireEvidenceIds: z.literal(true),
     requireRecentDuplicateCheck: z.literal(true),
-    linkHandling: z.literal("links_route_to_human_review_downstream")
+    linkHandling: z.literal("verification_urls_are_metadata_only")
   })
 });
 
 const aiPostingDraftOutputSchema = z
   .object({
     draft_id: nonEmptyStringSchema,
-    post_text: nonEmptyStringSchema.max(maxManualReviewPostTextLength),
-    urls: z.array(z.string().url()).default([]),
+    post_text: nonEmptyStringSchema.max(maxDraftPostTextLength),
+    verification_urls: z.array(z.string().url()).default([]),
     topic_tags: z.array(nonEmptyStringSchema).min(1),
-    evidence_ids: z.array(nonEmptyStringSchema).min(1),
+    evidence_ids: z.array(nonEmptyStringSchema).default([]),
     internal_notes: z.string().trim().optional()
   })
   .strict();
@@ -266,7 +266,7 @@ export function createDraftRunInputPackage(input: {
       forbidFormattedExternalPost: true,
       requireEvidenceIds: true,
       requireRecentDuplicateCheck: true,
-      linkHandling: "links_route_to_human_review_downstream"
+      linkHandling: "verification_urls_are_metadata_only"
     }
   };
 }
@@ -285,7 +285,9 @@ export function parseAiPostingDraftOutput(input: {
 }): AiPostingDraft {
   const parsed = parseWithSchema(aiPostingDraftOutputSchema, input.output, "AI posting draft output is invalid");
   const knownEvidenceIds = new Set(input.inputPackage.materials.map((material) => material.id));
-  const unknownEvidenceId = parsed.evidence_ids.find((id) => !knownEvidenceIds.has(id));
+  const knownVerificationUrls = new Set(input.inputPackage.materials.flatMap((material) => material.sourceUrl ? [material.sourceUrl] : []));
+  const evidenceIds = parsed.evidence_ids ?? [];
+  const unknownEvidenceId = evidenceIds.find((id) => !knownEvidenceIds.has(id));
   if (unknownEvidenceId) {
     throw pipelineError(`draft references unknown evidence id: ${unknownEvidenceId}`);
   }
@@ -296,9 +298,9 @@ export function parseAiPostingDraftOutput(input: {
     accountKey: input.inputPackage.account.accountKey,
     topicId: input.inputPackage.topic.id,
     postText: parsed.post_text,
-    urls: uniqueStrings([...(parsed.urls ?? []), ...extractUrls(parsed.post_text)]),
+    verificationUrls: uniqueStrings(parsed.verification_urls ?? []).filter((url) => knownVerificationUrls.has(url)),
     topicTags: uniqueStrings(parsed.topic_tags),
-    evidenceIds: uniqueStrings(parsed.evidence_ids),
+    evidenceIds: uniqueStrings(evidenceIds),
     internalNotes: parsed.internal_notes || undefined
   };
 }
@@ -340,7 +342,7 @@ export function evaluateDraftForPosting(input: {
     candidate: {
       id: input.draft.id,
       text: input.draft.postText,
-      urls: input.draft.urls,
+      verificationUrls: input.draft.verificationUrls,
       topicTags: input.draft.topicTags,
       evidenceIds: input.draft.evidenceIds
     },
@@ -441,7 +443,7 @@ export function recordDraftRun(input: RecordDraftRunInput): void {
         topic_id: input.draft.topicId,
         post_text: input.draft.postText,
         post_text_sha256: sha256(input.draft.postText),
-        urls: input.draft.urls,
+        verification_urls: input.draft.verificationUrls,
         topic_tags: input.draft.topicTags,
         evidence_ids: input.draft.evidenceIds,
         internal_notes: input.draft.internalNotes
@@ -496,10 +498,10 @@ export function recordDraftRun(input: RecordDraftRunInput): void {
 
 function findExternalPostTextViolations(text: string): DraftPostingGateReason[] {
   const reasons: DraftPostingGateReason[] = [];
-  if (text.length > maxManualReviewPostTextLength) {
+  if (text.length > maxDraftPostTextLength) {
     reasons.push({
       code: "post_text_too_long",
-      message: `external X post_text must not exceed ${maxManualReviewPostTextLength} characters before human review`
+      message: `external X post_text must not exceed ${maxDraftPostTextLength} characters`
     });
   }
 
@@ -636,10 +638,6 @@ function jaccard(left: Set<string>, right: Set<string>): number {
   }
   const union = new Set([...left, ...right]).size;
   return union === 0 ? 0 : intersection / union;
-}
-
-function extractUrls(text: string): string[] {
-  return [...text.matchAll(urlPattern)].map((match) => match[0]);
 }
 
 function uniqueStrings(values: string[]): string[] {

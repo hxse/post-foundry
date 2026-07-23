@@ -9,6 +9,7 @@ import {
 } from "../src/lib/accounts/registry";
 import { buildRuntimeHealthSnapshot } from "../src/lib/runtime/health";
 import { RuntimeRepository } from "../src/lib/storage/repositories";
+import { migrationTableSql, runtimeMigrations } from "../src/lib/storage/migrations";
 import { applyRuntimeMigrations, listRuntimeTables } from "../src/lib/storage/sqlite";
 
 const now = "2026-06-22T12:00:00.000Z";
@@ -20,8 +21,12 @@ describe("runtime storage baseline", () => {
       const result = applyRuntimeMigrations(db, () => new Date(now));
       const second = applyRuntimeMigrations(db, () => new Date(now));
 
-      expect(result.applied).toEqual(["0001_runtime_storage_baseline", "0002_audit_event_ledger_baseline"]);
-      expect(second.skipped).toEqual(["0001_runtime_storage_baseline", "0002_audit_event_ledger_baseline"]);
+      expect(result.applied).toEqual([
+        "0001_runtime_storage_baseline",
+        "0002_audit_event_ledger_baseline",
+        "0003_autonomous_publishing_storage"
+      ]);
+      expect(second.skipped).toEqual(result.applied);
       expect(listRuntimeTables(db)).toEqual([
         "account_key_history",
         "accounts",
@@ -32,11 +37,28 @@ describe("runtime storage baseline", () => {
         "audit_events",
         "config_snapshots",
         "evidence_refs",
-        "human_reviews",
         "jobs",
         "schema_migrations",
         "x_identities"
       ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("upgrades an existing 0002 database by dropping obsolete approval storage", () => {
+    const db = openTestDb();
+    try {
+      db.exec(migrationTableSql);
+      for (const migration of runtimeMigrations.slice(0, 2)) {
+        db.exec(migration.sql);
+        db.prepare("INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)").run(migration.id, now);
+      }
+      expect(listRuntimeTables(db)).toContain("human_reviews");
+      expect(applyRuntimeMigrations(db, () => new Date(now)).applied).toEqual(["0003_autonomous_publishing_storage"]);
+      expect(listRuntimeTables(db)).not.toContain("human_reviews");
+      const decisionColumns = db.prepare("PRAGMA table_info(ai_decisions)").all() as Array<{ name: string }>;
+      expect(decisionColumns.map((column) => column.name)).not.toContain("requires_human_review");
     } finally {
       db.close();
     }
@@ -146,7 +168,8 @@ describe("runtime storage baseline", () => {
       expect(health.status).toBe("ok");
       expect(health.database.applied_migrations).toEqual([
         "0001_runtime_storage_baseline",
-        "0002_audit_event_ledger_baseline"
+        "0002_audit_event_ledger_baseline",
+        "0003_autonomous_publishing_storage"
       ]);
       expect(health.database.tables).toContain("accounts");
       expect(health.counts).toEqual({
@@ -158,8 +181,7 @@ describe("runtime storage baseline", () => {
         ai_runs: 0,
         ai_decisions: 0,
         ai_actions: 0,
-        evidence_refs: 0,
-        human_reviews: 0
+        evidence_refs: 0
       });
     } finally {
       db.close();

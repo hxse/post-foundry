@@ -74,6 +74,14 @@ Use `just debug-online-post-preview --account zh-tech` when you want to inspect 
 
 Do not add OpenAI API keys to PostFoundry secrets for drafting. Codex CLI login is the supported runtime path.
 
+### Autonomous Publishing
+
+Production has three runner outcomes: a successful publish is `completed`, an editorial or frequency gate is `skipped`, and a provider, parse, ledger, or publish error is `failed`. It never creates an approval task or waits for an operator. Only an eligible plain-text post of at most 280 characters, with no URL, may reach X official create-post.
+
+Account profiles keep only `posting.daily_max`, `posting.cooldown_minutes`, and `posting.real_posting_enabled`. Telegram is optional under `notifications.telegram`; missing credentials, a disabled notifier, rate limits, or send failures never change the content outcome. A draft containing exactly one non-short URL already present in the current source materials is skipped and may emit one deduplicated, daily-limited manual-post candidate notification. Other normal skips do not notify.
+
+`just debug-online-post-preview --account ...` is the operator-controlled way to inspect one real research/draft result without posting. Default tests remain fully offline and use fake providers.
+
 ## Safety Boundary
 
 X data must never be read through browser automation or `x.com` pages. X official API is only for account actions such as posting and OAuth. Public X reads must use the configured public data provider, currently TwitterAPI.io. Non-X web research, such as Hacker News or project websites, is allowed for research and verification.

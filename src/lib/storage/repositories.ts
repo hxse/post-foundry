@@ -85,7 +85,6 @@ export type StoredAiDecision = {
   decision_type: string;
   outcome: string;
   confidence: number | null;
-  requires_human_review: 0 | 1;
   rationale_json: string;
   created_at: string;
 };
@@ -116,20 +115,6 @@ export type StoredEvidenceRef = {
   title: string | null;
   captured_at: string;
   metadata_json: string;
-};
-
-export type StoredHumanReview = {
-  id: string;
-  account_uuid: string;
-  decision_id: string | null;
-  action_id: string | null;
-  channel: string;
-  external_message_id: string | null;
-  reviewer_actor: string;
-  outcome: string;
-  reviewed_at: string;
-  note: string | null;
-  payload_json: string;
 };
 
 export type CreateJobInput = {
@@ -188,9 +173,8 @@ export type RecordAiDecisionInput = {
   accountUuid: string;
   aiRunId: string;
   decisionType: string;
-  outcome: "auto_post" | "human_review" | "reject" | "defer";
+  outcome: "publish" | "skip";
   confidence?: number;
-  requiresHumanReview: boolean;
   rationale: unknown;
   createdAt: string;
 };
@@ -221,20 +205,6 @@ export type RecordEvidenceRefInput = {
   title?: string;
   capturedAt: string;
   metadata?: unknown;
-};
-
-export type RecordHumanReviewInput = {
-  id: string;
-  accountUuid: string;
-  decisionId?: string;
-  actionId?: string;
-  channel: "telegram" | "local_cli" | "manual";
-  externalMessageId?: string;
-  reviewerActor: string;
-  outcome: "approved" | "rejected" | "edited";
-  reviewedAt: string;
-  note?: string;
-  payload?: unknown;
 };
 
 export class RuntimeRepository {
@@ -464,8 +434,8 @@ INSERT INTO ai_runs (
       .prepare(
         `
 INSERT INTO ai_decisions (
-  id, account_uuid, ai_run_id, decision_type, outcome, confidence, requires_human_review, rationale_json, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  id, account_uuid, ai_run_id, decision_type, outcome, confidence, rationale_json, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
       )
       .run(
@@ -475,7 +445,6 @@ INSERT INTO ai_decisions (
         parseNonEmpty(input.decisionType, "decisionType"),
         parseDecisionOutcome(input.outcome),
         input.confidence ?? null,
-        input.requiresHumanReview ? 1 : 0,
         jsonText(input.rationale, "rationale"),
         parseIsoDateTime(input.createdAt, "createdAt")
       );
@@ -560,52 +529,6 @@ INSERT INTO evidence_refs (
       );
   }
 
-  recordHumanReview(input: RecordHumanReviewInput): void {
-    const accountUuid = parseAccountUuid(input.accountUuid);
-    this.requireAccountExists(accountUuid);
-    if (!input.decisionId && !input.actionId) {
-      throw auditLedgerError("human review must reference decisionId or actionId");
-    }
-    let decision: Pick<StoredAiDecision, "account_uuid" | "ai_run_id"> | undefined;
-    if (input.decisionId) {
-      decision = this.requireAiDecisionAccount(input.decisionId, accountUuid);
-    }
-    if (input.actionId) {
-      const action = this.requireAiActionAccount(input.actionId, accountUuid);
-      if (input.decisionId && decision) {
-        if (action.decision_id && action.decision_id !== input.decisionId) {
-          throw auditLedgerError("actionId belongs to a different decisionId");
-        }
-        if (!action.decision_id && action.ai_run_id !== decision.ai_run_id) {
-          throw auditLedgerError("actionId belongs to a different aiRunId");
-        }
-      }
-    }
-
-    this.db
-      .prepare(
-        `
-INSERT INTO human_reviews (
-  id, account_uuid, decision_id, action_id, channel, external_message_id, reviewer_actor,
-  outcome, reviewed_at, note, payload_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`
-      )
-      .run(
-        parseNonEmpty(input.id, "id"),
-        accountUuid,
-        input.decisionId ?? null,
-        input.actionId ?? null,
-        parseHumanReviewChannel(input.channel),
-        input.externalMessageId ?? null,
-        parseNonEmpty(input.reviewerActor, "reviewerActor"),
-        parseHumanReviewOutcome(input.outcome),
-        parseIsoDateTime(input.reviewedAt, "reviewedAt"),
-        input.note ?? null,
-        jsonText(input.payload ?? {}, "payload")
-      );
-  }
-
   listAccounts(): StoredAccount[] {
     return this.db.prepare("SELECT * FROM accounts ORDER BY account_key").all() as StoredAccount[];
   }
@@ -654,12 +577,6 @@ INSERT INTO human_reviews (
       .all(accountUuid) as StoredEvidenceRef[];
   }
 
-  listHumanReviewsForAccount(accountUuid: string): StoredHumanReview[] {
-    return this.db
-      .prepare("SELECT * FROM human_reviews WHERE account_uuid = ? ORDER BY reviewed_at, id")
-      .all(accountUuid) as StoredHumanReview[];
-  }
-
   countRows(
     tableName:
       | "accounts"
@@ -671,7 +588,6 @@ INSERT INTO human_reviews (
       | "ai_decisions"
       | "ai_actions"
       | "evidence_refs"
-      | "human_reviews"
   ): number {
     const row = this.db.prepare(`SELECT COUNT(*) AS count FROM ${tableName}`).get() as { count: number };
     return row.count;
@@ -718,21 +634,6 @@ INSERT INTO human_reviews (
     return row;
   }
 
-  private requireAiActionAccount(
-    actionId: string,
-    accountUuid: string
-  ): Pick<StoredAiAction, "account_uuid" | "decision_id" | "ai_run_id"> {
-    const row = this.db.prepare("SELECT account_uuid, decision_id, ai_run_id FROM ai_actions WHERE id = ?").get(actionId) as
-      | Pick<StoredAiAction, "account_uuid" | "decision_id" | "ai_run_id">
-      | undefined;
-    if (!row) {
-      throw auditLedgerError(`actionId is missing in runtime storage: ${actionId}`);
-    }
-    if (row.account_uuid !== accountUuid) {
-      throw auditLedgerError("actionId belongs to a different account_uuid");
-    }
-    return row;
-  }
 }
 
 const accountUuidSchema = z.string().uuid();
@@ -742,10 +643,8 @@ const actorTypeSchema = z.enum(["ai", "system", "human", "provider"]);
 const jobStatusSchema = z.enum(["queued", "running", "succeeded", "failed", "skipped"]);
 const apiCallStatusSchema = z.enum(["succeeded", "failed", "skipped"]);
 const runStatusSchema = z.enum(["started", "succeeded", "failed", "skipped"]);
-const decisionOutcomeSchema = z.enum(["auto_post", "human_review", "reject", "defer"]);
+const decisionOutcomeSchema = z.enum(["publish", "skip"]);
 const evidenceSourceTypeSchema = z.enum(["public_x_post", "public_x_search", "web_page", "manual_note", "runtime_snapshot"]);
-const humanReviewChannelSchema = z.enum(["telegram", "local_cli", "manual"]);
-const humanReviewOutcomeSchema = z.enum(["approved", "rejected", "edited"]);
 
 function stableId(value: unknown): string {
   return createHash("sha256").update(stableStringify(value)).digest("hex");
@@ -800,14 +699,6 @@ function parseDecisionOutcome(value: unknown): z.infer<typeof decisionOutcomeSch
 
 function parseEvidenceSourceType(value: unknown): z.infer<typeof evidenceSourceTypeSchema> {
   return parseEnum(evidenceSourceTypeSchema, value, "sourceType");
-}
-
-function parseHumanReviewChannel(value: unknown): z.infer<typeof humanReviewChannelSchema> {
-  return parseEnum(humanReviewChannelSchema, value, "channel");
-}
-
-function parseHumanReviewOutcome(value: unknown): z.infer<typeof humanReviewOutcomeSchema> {
-  return parseEnum(humanReviewOutcomeSchema, value, "outcome");
 }
 
 function parseEnum<T extends z.ZodEnum<[string, ...string[]]>>(schema: T, value: unknown, field: string): z.infer<T> {

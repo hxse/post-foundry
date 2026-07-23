@@ -34,13 +34,11 @@ const exampleAccountRegistryConfig = {
         ]
       },
       "posting": {
-        "cadence_hours": 6,
-        "daily_min": 3,
         "daily_max": 4,
         "cooldown_minutes": 90,
-        "require_approval": false,
         "real_posting_enabled": false
       },
+      "notifications": { "telegram": { "enabled": true, "manual_candidate_daily_max": 2, "dedupe_hours": 24, "transient_failure_threshold": 3 } },
       "data_sources": {
         "public_x": {
           "provider": "twitterapi.io",
@@ -83,13 +81,11 @@ const exampleAccountRegistryConfig = {
         ]
       },
       "posting": {
-        "cadence_hours": 6,
-        "daily_min": 3,
         "daily_max": 4,
         "cooldown_minutes": 90,
-        "require_approval": false,
         "real_posting_enabled": false
       },
+      "notifications": { "telegram": { "enabled": true, "manual_candidate_daily_max": 2, "dedupe_hours": 24, "transient_failure_threshold": 3 } },
       "data_sources": {
         "public_x": {
           "provider": "twitterapi.io",

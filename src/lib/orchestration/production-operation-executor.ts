@@ -20,8 +20,8 @@ import {
   type DraftPostingGate,
   type DraftRunInputPackage
 } from "../drafts/ai-posting-pipeline";
-import { deliverManualNotification, type ManualNotificationDeliveryResult, type TelegramNotificationSender } from "../notifications/manual-notification";
-import { evaluateAutomationPolicy, type AutomationPolicyContext, type AutomationPolicyDecision, type PostingCandidate } from "../policy/automation";
+import { deliverSelectiveNotification, type SelectiveNotificationDelivery, type SelectiveNotificationIntent, type TelegramNotificationSender } from "../notifications/selective-notification";
+import { evaluateAutonomousPublishingPolicy, type AutonomousPublishingContext, type AutonomousPublishingDecision, type AutonomousSkipReason, type PostingCandidate } from "../policy/automation";
 import type { ProductionDraftGenerationResult, ProductionDraftGenerator } from "../llm/production-draft-generator";
 import type { PublicXDataProvider, PublicXPostSnapshot } from "../providers/public-x";
 import type { XPostInput, XPostOutput } from "../providers/x-official-publisher";
@@ -44,7 +44,7 @@ export type ProductionOperationExecutorInput = {
   publicXProvider: PublicXDataProvider;
   draftGenerator: ProductionDraftGenerator;
   autoPoster: ProductionAutoPoster;
-  notificationSender: TelegramNotificationSender;
+  notificationSender?: TelegramNotificationSender;
   loadPrompt: () => Promise<EditorialPrompt> | EditorialPrompt;
   configSnapshotId?: string;
   maxQueries?: number;
@@ -91,10 +91,8 @@ export type ProductionPostReadbackResult =
 
 export type ProductionOperationFinalAction =
   | { kind: "x_auto_post"; actionId: string; tweetId: string; readback: ProductionPostReadbackResult }
-  | { kind: "telegram_notification"; actionId: string; delivery: ManualNotificationDeliveryResult }
-  | { kind: "draft_preview"; actionId: string; candidateId: string; postText: string; policyOutcome: AutomationPolicyDecision["outcome"]; policyRoute: AutomationPolicyDecision["route"] }
-  | { kind: "policy_terminal"; actionId: string; outcome: "reject" | "defer" }
-  | { kind: "draft_blocked"; actionId: string };
+  | { kind: "production_skip"; actionId: string; reason: AutonomousSkipReason; stage: "source" | "topic" | "draft" | "policy"; notificationDelivery?: SelectiveNotificationDelivery }
+  | { kind: "draft_preview"; actionId: string; candidateId: string; postText: string; policyOutcome: AutonomousPublishingDecision["outcome"]; skipReason?: AutonomousSkipReason };
 
 export function createProductionOperationExecutor(input: ProductionOperationExecutorInput): OnlineOperationExecutor {
   return async (context) => runProductionOperation(input, context);
@@ -151,31 +149,45 @@ async function runProductionOperation(
     request_units: sourceCollection.requestUnits,
     material_count: sourceCollection.materials.length
   });
+  const finishEarlySkip = (stage: "source" | "topic", reason: AutonomousSkipReason) => {
+    recordProductionSkip({
+      repo: input.repo, accountUuid: account.account_uuid, aiRunId: ids.sourceCollectionRunId,
+      actionId: ids.finalActionId, auditEventId: ids.finalActionAuditEventId,
+      traceId: context.traceId, now: context.startedAt, stage, reason
+    });
+    return summarizeEarlySkip(sourceCollection, configSnapshotId, stage, reason);
+  };
 
   if (sourceCollection.status === "skipped") {
     reportProgress(input.onProgress, "production_operation.source_collection.skipped", { reason: sourceCollection.skippedReason });
-    return summarizeSourceOnly(sourceCollection, configSnapshotId);
+    return finishEarlySkip("source", "no_source_materials");
   }
   if (sourceCollection.materials.length === 0) {
     reportProgress(input.onProgress, "production_operation.source_collection.empty");
-    return summarizeEmptyCollection(sourceCollection, configSnapshotId);
+    return finishEarlySkip("source", "no_source_materials");
   }
 
   const prompt = promptForSource ?? await input.loadPrompt();
   const recentPublishedPosts = loadRecentPublishedPosts(input.repo, account.account_uuid, input.recentPublishedPostsLimit ?? 50);
 
   reportProgress(input.onProgress, "production_operation.topic_radar.start", { material_count: sourceCollection.materials.length });
-  const topicRadar = buildTopicRadar({
-    account,
-    configSnapshot,
-    configSnapshotId,
-    prompt,
-    materials: sourceCollection.materials,
-    recentPublishedPosts,
-    observedAt: context.startedAt,
-    candidatesLimit: input.candidatesLimit,
-    duplicateThreshold: input.duplicateThreshold
-  });
+  let topicRadar: TopicRadarPackage;
+  try {
+    topicRadar = buildTopicRadar({
+      account,
+      configSnapshot,
+      configSnapshotId,
+      prompt,
+      materials: sourceCollection.materials,
+      recentPublishedPosts,
+      observedAt: context.startedAt,
+      candidatesLimit: input.candidatesLimit,
+      duplicateThreshold: input.duplicateThreshold
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.stage !== "topic_radar" || !/no .*topic/i.test(error.message)) throw error;
+    return finishEarlySkip("topic", "no_eligible_topic");
+  }
   recordTopicRadarSelection({
     repo: input.repo,
     radar: topicRadar,
@@ -275,15 +287,15 @@ async function runProductionOperation(
   });
   if (draftGate.status === "blocked") {
     reportProgress(input.onProgress, "production_operation.draft_gate.blocked", { reasons: draftGate.reasons.length });
-    recordDraftGateBlockedAction({
-      repo: input.repo,
-      accountUuid: account.account_uuid,
-      draftRunId: ids.draftRunId,
-      actionId: ids.finalActionId,
-      auditEventId: ids.finalActionAuditEventId,
-      traceId: context.traceId,
-      now: context.startedAt,
-      reasons: draftGate.reasons.map((reason) => reason.code)
+    const skipReason: AutonomousSkipReason = draftGate.reasons.some((reason) => reason.code === "recent_duplicate")
+      ? "recent_duplicate"
+      : draftGate.reasons.some((reason) => reason.code === "post_text_too_long")
+        ? "post_too_long"
+        : "invalid_post_text";
+    recordProductionSkip({
+      repo: input.repo, accountUuid: account.account_uuid, aiRunId: ids.draftRunId,
+      actionId: ids.finalActionId, auditEventId: ids.finalActionAuditEventId,
+      traceId: context.traceId, now: context.startedAt, stage: "draft", reason: skipReason
     });
     return summarizeCompleted({
       sourceCollection,
@@ -291,26 +303,25 @@ async function runProductionOperation(
       sourceContext,
       draft,
       draftGate,
-      finalAction: { kind: "draft_blocked", actionId: ids.finalActionId },
+      finalAction: { kind: "production_skip", actionId: ids.finalActionId, stage: "draft", reason: skipReason },
       configSnapshotId
     });
   }
 
   reportProgress(input.onProgress, "production_operation.policy.start");
-  const basePolicyContext = buildProductionPolicyContext({
+  const policyContext = buildProductionPolicyContext({
     repo: input.repo,
     accountUuid: account.account_uuid,
     evaluatedAt: context.startedAt
   });
-  const policyContext = basePolicyContext;
-  const policyDecision = evaluateAutomationPolicy({
+  const evaluation = evaluateAutonomousPublishingPolicy({
     account,
     candidate: draftGate.candidate,
     context: policyContext
   });
+  const policyDecision = evaluation.decision;
   reportProgress(input.onProgress, "production_operation.policy.decided", {
-    outcome: policyDecision.outcome,
-    route: policyDecision.route
+    outcome: policyDecision.outcome
   });
   recordPolicyEvaluation({
     repo: input.repo,
@@ -343,10 +354,14 @@ async function runProductionOperation(
         candidate: draftGate.candidate,
         autoPoster: input.autoPoster,
         notificationSender: input.notificationSender,
+        notificationIntent: evaluation.notificationIntent,
+        notificationConfig: account.notifications.telegram,
         publicXProvider: input.publicXProvider,
         policyDecisionId: ids.policyDecisionId,
         actionId: ids.finalActionId,
         auditEventId: ids.finalActionAuditEventId,
+        notificationActionId: ids.notificationActionId,
+        notificationAuditEventId: ids.notificationAuditEventId,
         readbackApiAuditId: ids.postReadbackApiAuditId,
         readbackEvidenceRefId: ids.postReadbackEvidenceRefId,
         readbackAuditEventId: ids.postReadbackAuditEventId,
@@ -505,14 +520,18 @@ function parseGeneratedDraftWithLedger(input: {
 
 async function executeProductionFinalAction(input: {
   repo: RuntimeRepository;
-  decision: AutomationPolicyDecision;
+  decision: AutonomousPublishingDecision;
   candidate: PostingCandidate;
   autoPoster: ProductionAutoPoster;
-  notificationSender: TelegramNotificationSender;
+  notificationSender?: TelegramNotificationSender;
+  notificationIntent?: SelectiveNotificationIntent;
+  notificationConfig: AccountConfig["notifications"]["telegram"];
   publicXProvider: PublicXDataProvider;
   policyDecisionId: string;
   actionId: string;
   auditEventId: string;
+  notificationActionId: string;
+  notificationAuditEventId: string;
   readbackApiAuditId: string;
   readbackEvidenceRefId: string;
   readbackAuditEventId: string;
@@ -520,9 +539,9 @@ async function executeProductionFinalAction(input: {
   now: string;
   onProgress?: ProgressReporter;
 }): Promise<ProductionOperationFinalAction> {
-  if (input.decision.outcome === "auto_post") {
+  if (input.decision.outcome === "publish") {
     reportProgress(input.onProgress, "production_operation.x_auto_post.start", { candidate_id: input.candidate.id });
-    const { posted, readback } = await createXPostWithLedger(input);
+    const { posted, readback } = await createXPostWithLedger({ ...input, decision: input.decision });
     reportProgress(input.onProgress, "production_operation.x_auto_post.done", { readback_status: readback.status });
     return {
       kind: "x_auto_post",
@@ -532,39 +551,25 @@ async function executeProductionFinalAction(input: {
     };
   }
 
-  if (input.decision.outcome === "human_review") {
-    reportProgress(input.onProgress, "production_operation.telegram_notification.start", { candidate_id: input.candidate.id });
-    const delivery = await deliverManualNotification({
-      repo: input.repo,
-      sender: input.notificationSender,
-      decision: input.decision,
-      candidate: input.candidate,
-      policyDecisionId: input.policyDecisionId,
-      actionId: input.actionId,
-      auditEventId: input.auditEventId,
-      traceId: input.traceId,
-      now: input.now
-    });
-    reportProgress(input.onProgress, "production_operation.telegram_notification.done", { status: delivery.status });
-    return {
-      kind: "telegram_notification",
-      actionId: input.actionId,
-      delivery
-    };
-  }
-
-  reportProgress(input.onProgress, "production_operation.policy_terminal", { outcome: input.decision.outcome });
-  recordPolicyTerminalAction(input);
-  return {
-    kind: "policy_terminal",
-    actionId: input.actionId,
-    outcome: input.decision.outcome
-  };
+  recordProductionSkip({
+    repo: input.repo, accountUuid: input.decision.accountUuid, decisionId: input.policyDecisionId,
+    actionId: input.actionId, auditEventId: input.auditEventId, traceId: input.traceId, now: input.now,
+    stage: input.decision.stage, reason: input.decision.reason
+  });
+  const delivery = input.notificationIntent
+    ? await deliverSelectiveNotification({
+      repo: input.repo, sender: input.notificationSender, config: input.notificationConfig, intent: input.notificationIntent,
+      accountUuid: input.decision.accountUuid, decisionId: input.policyDecisionId,
+      actionId: input.notificationActionId, auditEventId: input.notificationAuditEventId,
+      traceId: input.traceId, now: input.now
+    })
+    : undefined;
+  return { kind: "production_skip", actionId: input.actionId, stage: input.decision.stage, reason: input.decision.reason, notificationDelivery: delivery };
 }
 
 async function createXPostWithLedger(input: {
   repo: RuntimeRepository;
-  decision: AutomationPolicyDecision;
+  decision: Extract<AutonomousPublishingDecision, { outcome: "publish" }>;
   candidate: PostingCandidate;
   autoPoster: ProductionAutoPoster;
   publicXProvider: PublicXDataProvider;
@@ -600,8 +605,7 @@ async function createXPostWithLedger(input: {
         input: {
           candidate_id: input.candidate.id,
           post_text_sha256: sha256(input.candidate.text),
-          policy_outcome: input.decision.outcome,
-          policy_route: input.decision.route
+          policy_outcome: input.decision.outcome
         },
         output: {
           tweet_id: result.tweetId,
@@ -840,9 +844,9 @@ function metricsFromPublicXSnapshot(snapshot: PublicXPostSnapshot): PublicXEngag
 function recordPolicyEvaluation(input: {
   repo: RuntimeRepository;
   accountUuid: string;
-  decision: AutomationPolicyDecision;
+  decision: AutonomousPublishingDecision;
   candidate: PostingCandidate;
-  policyContext: AutomationPolicyContext;
+  policyContext: AutonomousPublishingContext;
   runId: string;
   decisionId: string;
   auditEventId: string;
@@ -854,8 +858,8 @@ function recordPolicyEvaluation(input: {
       id: input.runId,
       accountUuid: input.accountUuid,
       traceId: input.traceId,
-      purpose: "automation_policy",
-      model: "policy-engine-v0",
+      purpose: "autonomous_publishing",
+      model: "autonomous-policy-v1",
       status: "succeeded",
       startedAt: input.now,
       finishedAt: input.now,
@@ -866,33 +870,28 @@ function recordPolicyEvaluation(input: {
       output: {
         candidate_id: input.decision.candidateId,
         outcome: input.decision.outcome,
-        route: input.decision.route,
-        requires_human_review: input.decision.requiresHumanReview,
-        reasons: input.decision.reasons,
-        checks: input.decision.checks
+        reason: input.decision.outcome === "skip" ? input.decision.reason : undefined,
+        stage: input.decision.outcome === "skip" ? input.decision.stage : undefined
       }
     });
     input.repo.recordAiDecision({
       id: input.decisionId,
       accountUuid: input.decision.accountUuid,
       aiRunId: input.runId,
-      decisionType: "automation_policy",
+      decisionType: "autonomous_publishing",
       outcome: input.decision.outcome,
-      confidence: confidenceForOutcome(input.decision.outcome),
-      requiresHumanReview: input.decision.requiresHumanReview,
+      confidence: 1,
       rationale: {
         candidate_id: input.decision.candidateId,
-        route: input.decision.route,
-        has_link: input.decision.hasLink,
-        reasons: input.decision.reasons,
-        checks: input.decision.checks
+        reason: input.decision.outcome === "skip" ? input.decision.reason : undefined,
+        stage: input.decision.outcome === "skip" ? input.decision.stage : undefined
       },
       createdAt: input.now
     });
     input.repo.recordAuditEvent({
       id: input.auditEventId,
       accountUuid: input.decision.accountUuid,
-      eventType: "automation_policy_decided",
+      eventType: "autonomous_publishing_decided",
       subjectType: "ai_decision",
       subjectId: input.decisionId,
       actorType: "system",
@@ -902,8 +901,7 @@ function recordPolicyEvaluation(input: {
       metadata: {
         candidate_id: input.decision.candidateId,
         outcome: input.decision.outcome,
-        route: input.decision.route,
-        requires_human_review: input.decision.requiresHumanReview
+        reason: input.decision.outcome === "skip" ? input.decision.reason : undefined
       }
     });
   });
@@ -911,7 +909,7 @@ function recordPolicyEvaluation(input: {
 
 function recordDraftPreviewAction(input: {
   repo: RuntimeRepository;
-  decision: AutomationPolicyDecision;
+  decision: AutonomousPublishingDecision;
   candidate: PostingCandidate;
   policyDecisionId: string;
   actionId: string;
@@ -922,8 +920,7 @@ function recordDraftPreviewAction(input: {
 }): Extract<ProductionOperationFinalAction, { kind: "draft_preview" }> {
   reportProgress(input.onProgress, "production_operation.preview.no_post", {
     candidate_id: input.candidate.id,
-    policy_outcome: input.decision.outcome,
-    policy_route: input.decision.route
+    policy_outcome: input.decision.outcome
   });
   input.repo.transaction(() => {
     input.repo.recordAiAction({
@@ -937,13 +934,12 @@ function recordDraftPreviewAction(input: {
       input: {
         candidate_id: input.candidate.id,
         policy_outcome: input.decision.outcome,
-        policy_route: input.decision.route,
         post_text_sha256: sha256(input.candidate.text)
       },
       output: {
         post_text: input.candidate.text,
         text_length: input.candidate.text.length,
-        urls: input.candidate.urls,
+        verification_urls: input.candidate.verificationUrls,
         topic_tags: input.candidate.topicTags,
         evidence_ids: input.candidate.evidenceIds
       }
@@ -962,7 +958,6 @@ function recordDraftPreviewAction(input: {
         candidate_id: input.candidate.id,
         policy_decision_id: input.policyDecisionId,
         policy_outcome: input.decision.outcome,
-        policy_route: input.decision.route,
         post_text_sha256: sha256(input.candidate.text),
         text_length: input.candidate.text.length,
         no_post: true
@@ -975,107 +970,30 @@ function recordDraftPreviewAction(input: {
     candidateId: input.candidate.id,
     postText: input.candidate.text,
     policyOutcome: input.decision.outcome,
-    policyRoute: input.decision.route
+    skipReason: input.decision.outcome === "skip" ? input.decision.reason : undefined
   };
 }
 
-function recordPolicyTerminalAction(input: {
-  repo: RuntimeRepository;
-  decision: AutomationPolicyDecision;
-  candidate: PostingCandidate;
-  policyDecisionId: string;
-  actionId: string;
-  auditEventId: string;
-  traceId: string;
-  now: string;
-}): void {
+function recordProductionSkip(input: { repo: RuntimeRepository; accountUuid: string; aiRunId?: string; decisionId?: string; actionId: string; auditEventId: string; traceId: string; now: string; stage: "source" | "topic" | "draft" | "policy"; reason: AutonomousSkipReason }): void {
   input.repo.transaction(() => {
     input.repo.recordAiAction({
-      id: input.actionId,
-      accountUuid: input.decision.accountUuid,
-      decisionId: input.policyDecisionId,
-      actionType: "policy_terminal_noop",
-      status: "skipped",
-      startedAt: input.now,
-      finishedAt: input.now,
-      input: {
-        candidate_id: input.candidate.id,
-        policy_outcome: input.decision.outcome,
-        policy_route: input.decision.route
-      },
-      output: {
-        online: true
-      }
+      id: input.actionId, accountUuid: input.accountUuid, aiRunId: input.aiRunId, decisionId: input.decisionId,
+      actionType: "production_skip", status: "skipped", startedAt: input.now, finishedAt: input.now,
+      input: { stage: input.stage, reason: input.reason },
+      output: { online: true }
     });
     input.repo.recordAuditEvent({
-      id: input.auditEventId,
-      accountUuid: input.decision.accountUuid,
-      eventType: "production_policy_terminal",
-      subjectType: "ai_action",
-      subjectId: input.actionId,
-      actorType: "system",
-      actorId: "production_operation",
-      traceId: input.traceId,
-      occurredAt: input.now,
-      metadata: {
-        candidate_id: input.candidate.id,
-        policy_decision_id: input.policyDecisionId,
-        outcome: input.decision.outcome,
-        route: input.decision.route
-      }
-    });
-  });
-}
-
-function recordDraftGateBlockedAction(input: {
-  repo: RuntimeRepository;
-  accountUuid: string;
-  draftRunId: string;
-  actionId: string;
-  auditEventId: string;
-  traceId: string;
-  now: string;
-  reasons: string[];
-}): void {
-  input.repo.transaction(() => {
-    input.repo.recordAiAction({
-      id: input.actionId,
-      accountUuid: input.accountUuid,
-      aiRunId: input.draftRunId,
-      actionType: "draft_gate_blocked",
-      status: "skipped",
-      startedAt: input.now,
-      finishedAt: input.now,
-      input: {
-        draft_run_id: input.draftRunId,
-        reasons: input.reasons
-      },
-      output: {
-        policy_evaluated: false
-      }
-    });
-    input.repo.recordAuditEvent({
-      id: input.auditEventId,
-      accountUuid: input.accountUuid,
-      eventType: "draft_gate_blocked",
-      subjectType: "ai_action",
-      subjectId: input.actionId,
-      actorType: "system",
-      actorId: "production_operation",
-      traceId: input.traceId,
-      occurredAt: input.now,
-      metadata: {
-        draft_run_id: input.draftRunId,
-        reasons: input.reasons,
-        policy_evaluated: false
-      }
+      id: input.auditEventId, accountUuid: input.accountUuid, eventType: "production_skip",
+      subjectType: "ai_action", subjectId: input.actionId, actorType: "system", actorId: "production_operation",
+      traceId: input.traceId, occurredAt: input.now,
+      metadata: { stage: input.stage, reason: input.reason }
     });
   });
 }
 
 function recordXPostFailedAction(input: {
   repo: RuntimeRepository;
-  decision: AutomationPolicyDecision;
+  decision: Extract<AutonomousPublishingDecision, { outcome: "publish" }>;
   candidate: PostingCandidate;
   policyDecisionId: string;
   actionId: string;
@@ -1096,8 +1014,7 @@ function recordXPostFailedAction(input: {
       input: {
         candidate_id: input.candidate.id,
         post_text_sha256: sha256(input.candidate.text),
-        policy_outcome: input.decision.outcome,
-        policy_route: input.decision.route
+        policy_outcome: input.decision.outcome
       },
       error: input.error
     });
@@ -1126,7 +1043,7 @@ function buildProductionPolicyContext(input: {
   repo: RuntimeRepository;
   accountUuid: string;
   evaluatedAt: string;
-}): AutomationPolicyContext {
+}): AutonomousPublishingContext {
   const actions = input.repo.listAiActionsForAccount(input.accountUuid);
   const todayPrefix = input.evaluatedAt.slice(0, 10);
   const postedActions = actions.filter((action) => action.action_type === "x_official_auto_post" && action.status === "succeeded");
@@ -1146,7 +1063,7 @@ function summarizeCompleted(input: {
   sourceContext: SourceContextPackage;
   draft: AiPostingDraft;
   draftGate: DraftPostingGate;
-  policyDecision?: AutomationPolicyDecision;
+  policyDecision?: AutonomousPublishingDecision;
   finalAction: ProductionOperationFinalAction;
   configSnapshotId: string;
 }): OnlineOperationExecutorResult {
@@ -1172,12 +1089,12 @@ function summarizeCompleted(input: {
       draft_id: input.draft.id,
       draft_gate_status: input.draftGate.status,
       policy_outcome: input.policyDecision?.outcome,
-      policy_route: input.policyDecision?.route,
+      skip_reason: input.policyDecision?.outcome === "skip" ? input.policyDecision.reason : undefined,
       final_action_kind: input.finalAction.kind,
       preview_candidate_id: input.finalAction.kind === "draft_preview" ? input.finalAction.candidateId : undefined,
       preview_post_text: input.finalAction.kind === "draft_preview" ? input.finalAction.postText : undefined,
       preview_policy_outcome: input.finalAction.kind === "draft_preview" ? input.finalAction.policyOutcome : undefined,
-      preview_policy_route: input.finalAction.kind === "draft_preview" ? input.finalAction.policyRoute : undefined,
+      preview_skip_reason: input.finalAction.kind === "draft_preview" ? input.finalAction.skipReason : undefined,
       tweet_id: input.finalAction.kind === "x_auto_post" ? input.finalAction.tweetId : undefined,
       post_readback_status: input.finalAction.kind === "x_auto_post" ? input.finalAction.readback.status : undefined,
       post_readback_text_matches_candidate:
@@ -1188,47 +1105,33 @@ function summarizeCompleted(input: {
         input.finalAction.kind === "x_auto_post" && input.finalAction.readback.status === "confirmed" ? input.finalAction.readback.metrics.likeCount : undefined,
       post_readback_view_count:
         input.finalAction.kind === "x_auto_post" && input.finalAction.readback.status === "confirmed" ? input.finalAction.readback.metrics.viewCount : undefined,
-      telegram_delivery_status: input.finalAction.kind === "telegram_notification" ? input.finalAction.delivery.status : undefined,
+      telegram_delivery_status:
+        input.finalAction.kind === "production_skip" ? input.finalAction.notificationDelivery?.status : undefined,
       config_snapshot_id: input.configSnapshotId
     }
   };
 }
 
-function summarizeSourceOnly(sourceCollection: PublicXSourceCollectionResult, configSnapshotId: string): OnlineOperationExecutorResult {
+function summarizeEarlySkip(
+  sourceCollection: PublicXSourceCollectionResult,
+  configSnapshotId: string,
+  stage: "source" | "topic",
+  reason: AutonomousSkipReason
+): OnlineOperationExecutorResult {
   return {
     outcome: "skipped",
-    finalAction: "source_collection_skipped",
+    finalAction: "production_skip",
     summary: {
       executor: "production_operation_v0",
       online: true,
       provider: "twitterapi.io",
       source_collection_status: sourceCollection.status,
-      skipped_reason: sourceCollection.skippedReason,
+      skip_stage: stage,
+      skipped_reason: reason,
       query_count: sourceCollection.queries.length,
       request_units: sourceCollection.requestUnits,
       raw_count: sourceCollection.rawCount,
       material_count: sourceCollection.materials.length,
-      duplicate_material_count: sourceCollection.duplicateMaterialCount,
-      api_audit_ids: sourceCollection.apiAuditIds,
-      config_snapshot_id: configSnapshotId
-    }
-  };
-}
-
-function summarizeEmptyCollection(sourceCollection: PublicXSourceCollectionResult, configSnapshotId: string): OnlineOperationExecutorResult {
-  return {
-    outcome: "skipped",
-    finalAction: "source_collection_empty",
-    summary: {
-      executor: "production_operation_v0",
-      online: true,
-      provider: "twitterapi.io",
-      source_collection_status: sourceCollection.status,
-      skipped_reason: "no_source_materials",
-      query_count: sourceCollection.queries.length,
-      request_units: sourceCollection.requestUnits,
-      raw_count: sourceCollection.rawCount,
-      material_count: 0,
       duplicate_material_count: sourceCollection.duplicateMaterialCount,
       api_audit_ids: sourceCollection.apiAuditIds,
       config_snapshot_id: configSnapshotId
@@ -1252,6 +1155,8 @@ function idsFor(traceId: string) {
     policyAuditEventId: `${traceId}:policy-event`,
     finalActionId: `${traceId}:final-action`,
     finalActionAuditEventId: `${traceId}:final-action-event`,
+    notificationActionId: `${traceId}:notification-action`,
+    notificationAuditEventId: `${traceId}:notification-event`,
     postReadbackApiAuditId: `${traceId}:post-readback-api-audit`,
     postReadbackEvidenceRefId: `${traceId}:post-readback-evidence`,
     postReadbackAuditEventId: `${traceId}:post-readback-event`
@@ -1268,16 +1173,7 @@ function seedRegistry(repo: RuntimeRepository, registry: AccountRegistry, now: s
 }
 
 function outcomeForFinalAction(finalAction: ProductionOperationFinalAction): "completed" | "skipped" | "failed" {
-  if (finalAction.kind === "draft_preview") {
-    return "completed";
-  }
-  if (finalAction.kind === "telegram_notification" && finalAction.delivery.status === "failed") {
-    return "failed";
-  }
-  if (finalAction.kind === "policy_terminal" || finalAction.kind === "draft_blocked") {
-    return "skipped";
-  }
-  return "completed";
+  return finalAction.kind === "production_skip" ? "skipped" : "completed";
 }
 
 function finalActionLabel(finalAction: ProductionOperationFinalAction): string {
@@ -1287,26 +1183,7 @@ function finalActionLabel(finalAction: ProductionOperationFinalAction): string {
   if (finalAction.kind === "x_auto_post") {
     return "x_official_auto_post";
   }
-  if (finalAction.kind === "telegram_notification") {
-    return finalAction.delivery.status === "sent" ? "telegram_notification_sent" : `telegram_notification_${finalAction.delivery.status}`;
-  }
-  if (finalAction.kind === "draft_blocked") {
-    return "draft_gate_blocked";
-  }
-  return "policy_terminal_noop";
-}
-
-function confidenceForOutcome(outcome: AutomationPolicyDecision["outcome"]): number {
-  if (outcome === "auto_post") {
-    return 0.9;
-  }
-  if (outcome === "human_review") {
-    return 0.86;
-  }
-  if (outcome === "defer") {
-    return 0.75;
-  }
-  return 0.7;
+  return "production_skip";
 }
 
 

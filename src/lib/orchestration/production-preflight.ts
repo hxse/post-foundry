@@ -2,7 +2,7 @@ import { resolveAccountRef, type AccountRegistry } from "../accounts/registry";
 import type { EditorialPrompt } from "../accounts/account-prompt";
 import { ApiError, isApiError, type ApiErrorCode } from "../api/errors";
 import { derivePublicXSearchQueriesFromPrompt } from "../context/source-queries";
-import { isPlaceholderSecretValue, type AccountCredentials, type TelegramNotificationCredentials } from "../api/secrets";
+import { isPlaceholderSecretValue, type AccountCredentials } from "../api/secrets";
 import { reportProgress, type ProgressReporter } from "../progress";
 import type { CodexCliRuntimeCheck } from "../providers/codex-draft-generator";
 
@@ -11,7 +11,6 @@ export type ProductionLocalPreflightInput = {
   accountKey: string;
   mode?: "production" | "draft_preview";
   accountCredentials: AccountCredentials;
-  telegramCredentials: TelegramNotificationCredentials;
   checkCodexRuntime: () => Promise<CodexCliRuntimeCheck> | CodexCliRuntimeCheck;
   loadPrompt: () => Promise<EditorialPrompt> | EditorialPrompt;
   onProgress?: ProgressReporter;
@@ -93,18 +92,6 @@ export async function runProductionLocalPreflight(input: ProductionLocalPrefligh
       passed: isUsable(input.accountCredentials.xOfficialAccessToken),
       kind: "missing_credentials",
       detail: "X official access token is required because policy may choose auto-post"
-    });
-    addCheck(checks, failures, {
-      key: "telegram_bot_token",
-      passed: isUsable(input.telegramCredentials.botToken),
-      kind: "missing_credentials",
-      detail: "Telegram bot token is required because policy may choose human review"
-    });
-    addCheck(checks, failures, {
-      key: "telegram_notification_channel",
-      passed: isUsable(input.telegramCredentials.notificationChannelChatId),
-      kind: "missing_credentials",
-      detail: "Telegram notification channel is required because policy may choose human review"
     });
   }
 

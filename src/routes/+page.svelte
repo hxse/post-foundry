@@ -71,10 +71,6 @@
           <dt>Evidence</dt>
           <dd>{data.health.counts.evidence_refs}</dd>
         </div>
-        <div>
-          <dt>Reviews</dt>
-          <dd>{data.health.counts.human_reviews}</dd>
-        </div>
       </dl>
     </div>
   </section>

@@ -35,17 +35,11 @@ test-offline-ai-posting-pipeline: _node-for-vitest
 test-offline-audit: _node-for-vitest
     bun run test:audit-offline
 
-test-offline-manual-notification: _node-for-vitest
-    bun run test:manual-notification-offline
+test-offline-selective-notification: _node-for-vitest
+    bun run test:selective-notification-offline
 
 test-offline-online-runner: _node-for-vitest
     bun run test:online-runner-offline
-
-test-offline-run-once-fixture: _node-for-vitest
-    bun run test:run-once-operation-executor-offline
-
-test-offline-orchestration: _node-for-vitest
-    bun run test:offline-orchestration
 
 test-offline-policy: _node-for-vitest
     bun run test:policy-offline
@@ -105,14 +99,6 @@ local-codex-status: _codex-cli
 # LOCAL CODEX: diagnose local Codex install/config/auth/runtime health. No draft generation.
 local-codex-doctor: _codex-cli
     codex doctor --summary --ascii
-
-# ----------------------------------------------------------------------
-# Offline debug: fixture/stub data only, may write local SQLite, no external API
-# ----------------------------------------------------------------------
-
-# OFFLINE FIXTURE: fake source/draft/Telegram path. Requires explicit --db-file.
-debug-offline-run-once-fixture *ARGS:
-    bun run src/cli/debug-run-once-offline-fixture.ts {{ARGS}}
 
 # ----------------------------------------------------------------------
 # Online debug: real external APIs, manual only, may cost money

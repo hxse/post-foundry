@@ -8,7 +8,6 @@ import { createProductionOperationExecutor, type ProductionAutoPoster } from "..
 import { normalizeProductionPreflightError, runProductionLocalPreflight } from "../lib/orchestration/production-preflight";
 import { parseProductionOnlineRunOnceArgs } from "../lib/orchestration/production-runner-args";
 import { checkCodexCliRuntime, CodexCliDraftGenerator } from "../lib/providers/codex-draft-generator";
-import type { TelegramNotificationSender } from "../lib/notifications/manual-notification";
 import { TwitterApiIoPublicXAdapter } from "../lib/providers/twitterapi-io";
 import { RuntimeRepository } from "../lib/storage/repositories";
 import { printCliProgress } from "./progress-log";
@@ -29,7 +28,6 @@ async function main(): Promise<void> {
       registry,
       accountKey: args.account,
       accountCredentials: credentials,
-      telegramCredentials: {},
       checkCodexRuntime: () => checkCodexCliRuntime({ cwd: process.cwd(), onProgress: printCliProgress }),
       loadPrompt,
       onProgress: printCliProgress
@@ -65,7 +63,6 @@ async function main(): Promise<void> {
           onProgress: printCliProgress
         }),
         autoPoster: forbiddenAutoPoster(),
-        notificationSender: forbiddenNotificationSender(),
         loadPrompt,
         maxQueries: args.sourceMaxRequests,
         perQueryLimit: args.sourcePerQueryLimit,
@@ -83,14 +80,6 @@ function forbiddenAutoPoster(): ProductionAutoPoster {
   return {
     createPost: async () => {
       throw new Error("debug-online-post-preview must not call X official createPost");
-    }
-  };
-}
-
-function forbiddenNotificationSender(): TelegramNotificationSender {
-  return {
-    sendMessage: async () => {
-      throw new Error("debug-online-post-preview must not send Telegram notifications");
     }
   };
 }
@@ -116,7 +105,7 @@ function printPreviewResult(result: OnlineOperationRunResult): void {
   console.log(`material_count=${String(summary.material_count ?? 0)}`);
   console.log(`selected_topic=${String(summary.selected_topic_label ?? "unknown")}`);
   console.log(`policy_outcome=${String(summary.preview_policy_outcome ?? summary.policy_outcome ?? "unknown")}`);
-  console.log(`policy_route=${String(summary.preview_policy_route ?? summary.policy_route ?? "unknown")}`);
+  console.log(`skip_reason=${String(summary.preview_skip_reason ?? summary.skipped_reason ?? "none")}`);
   if (summary.skipped_reason) {
     console.log(`skipped_reason=${String(summary.skipped_reason)}`);
   }

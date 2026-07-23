@@ -52,22 +52,18 @@ const topicsSchema = z
 
 const postingPolicySchema = z
   .object({
-    cadence_hours: z.number().positive(),
-    daily_min: z.number().int().nonnegative(),
     daily_max: z.number().int().nonnegative(),
     cooldown_minutes: z.number().int().nonnegative().default(0),
-    require_approval: z.boolean(),
     real_posting_enabled: z.boolean().default(false)
   })
-  .strict()
-  .superRefine((posting, context) => {
-    if (posting.daily_min > posting.daily_max) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "daily_min cannot exceed daily_max"
-      });
-    }
-  });
+  .strict();
+
+const telegramNotificationPolicySchema = z.object({
+  enabled: z.boolean().default(false), manual_candidate_daily_max: z.number().int().nonnegative().default(2),
+  dedupe_hours: z.number().positive().default(24), transient_failure_threshold: z.number().int().positive().default(3)
+}).strict();
+const notificationsPolicySchema = z.object({ telegram: telegramNotificationPolicySchema }).strict()
+  .default({ telegram: { enabled: false, manual_candidate_daily_max: 2, dedupe_hours: 24, transient_failure_threshold: 3 } });
 
 const dataSourcesSchema = z
   .object({
@@ -92,19 +88,16 @@ const stylePolicySchema = z
 const accountLocalProfileSchema = z
   .object({
     posting: postingPolicySchema.default({
-      cadence_hours: 8,
-      daily_min: 0,
       daily_max: 3,
       cooldown_minutes: 90,
-      require_approval: false,
       real_posting_enabled: false
     }),
     source: z
       .object({
-        enabled: z.boolean().default(true),
         max_requests_per_run: z.number().int().positive().max(30).default(30)
       })
-      .strict()
+      .strict(),
+    notifications: notificationsPolicySchema
   })
   .strict();
 
@@ -119,6 +112,7 @@ const accountConfigSchema = z
     config_version: z.number().int().positive(),
     topics: topicsSchema,
     posting: postingPolicySchema,
+    notifications: notificationsPolicySchema,
     data_sources: dataSourcesSchema,
     style: stylePolicySchema
   })
@@ -393,10 +387,11 @@ function createAccountConfigFromLocalProfile(accountKey: string, profile: Accoun
       exclude: []
     },
     posting: profile.posting,
+    notifications: profile.notifications,
     data_sources: {
       public_x: {
         provider: "twitterapi.io",
-        enabled: profile.source.enabled,
+        enabled: true,
         max_requests_per_run: profile.source.max_requests_per_run
       }
     },

@@ -30,7 +30,6 @@ async function main(): Promise<void> {
       registry,
       accountKey: args.account,
       accountCredentials: credentials,
-      telegramCredentials,
       checkCodexRuntime: () => checkCodexCliRuntime({ cwd: process.cwd(), onProgress: printCliProgress }),
       loadPrompt,
       onProgress: printCliProgress
@@ -74,10 +73,9 @@ async function main(): Promise<void> {
           onProgress: printCliProgress
         }),
         autoPoster: new XOfficialPublisherClient({ accessToken: credentials.xOfficialAccessToken }),
-        notificationSender: new TelegramNotifier({
-          botToken: telegramCredentials.botToken,
-          chatId: telegramCredentials.notificationChannelChatId
-        }),
+        notificationSender: telegramCredentials.botToken && telegramCredentials.notificationChannelChatId
+          ? new TelegramNotifier({ botToken: telegramCredentials.botToken, chatId: telegramCredentials.notificationChannelChatId })
+          : undefined,
         loadPrompt,
         maxQueries: args.sourceMaxRequests,
         perQueryLimit: args.sourcePerQueryLimit,

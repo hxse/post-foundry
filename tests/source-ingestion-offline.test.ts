@@ -14,7 +14,7 @@ import {
   buildSourceContext,
   createDraftInputPackageFromSourceContext,
   recordSourceContextIngestion,
-  type RecentPostInput,
+  type RecentPublishedPostInput,
   type SourceMaterialInput
 } from "../src/lib/context/source-ingestion";
 import { RuntimeRepository } from "../src/lib/storage/repositories";
@@ -30,10 +30,10 @@ describe("source ingestion baseline", () => {
       account,
       topic: aiWorkflowTopic(),
       materials: sourceMaterials(account),
-      recentPosts: recentPosts(account),
+      recentPublishedPosts: recentPublishedPosts(account),
       collectedAt: now,
       materialsLimit: 2,
-      recentPostsLimit: 2
+      recentPublishedPostsLimit: 2
     });
     const draftInput = createDraftInputPackageFromSourceContext({
       account,
@@ -51,9 +51,9 @@ describe("source ingestion baseline", () => {
     });
     expect(sourceContext.materials.map((material) => material.id)).toEqual(["material-hot-x-1", "material-web-1"]);
     expect(sourceContext.materials.map((material) => material.id)).not.toContain("material-excluded-politics");
-    expect(sourceContext.recentPosts.map((post) => post.id)).toEqual(["recent-2", "recent-1"]);
+    expect(sourceContext.recentPublishedPosts.map((post) => post.id)).toEqual(["recent-2", "recent-1"]);
     expect(draftInput.materials.map((material) => material.id)).toEqual(["material-hot-x-1", "material-web-1"]);
-    expect(draftInput.recentPosts.map((post) => post.id)).toEqual(["recent-2", "recent-1"]);
+    expect(draftInput.recentPublishedPosts.map((post) => post.id)).toEqual(["recent-2", "recent-1"]);
     expect(JSON.stringify(draftInput)).not.toContain(promptText);
     expect(JSON.stringify(draftInput)).toContain(sha256(promptText));
   });
@@ -72,7 +72,7 @@ describe("source ingestion baseline", () => {
             accountUuid: en.account_uuid
           }
         ],
-        recentPosts: recentPosts(zh),
+        recentPublishedPosts: recentPublishedPosts(zh),
         collectedAt: now
       })
     );
@@ -82,9 +82,9 @@ describe("source ingestion baseline", () => {
         account: zh,
         topic: aiWorkflowTopic(),
         materials: [sourceMaterials(zh)[0]],
-        recentPosts: [
+        recentPublishedPosts: [
           {
-            ...recentPosts(zh)[0],
+            ...recentPublishedPosts(zh)[0],
             accountUuid: en.account_uuid
           }
         ],
@@ -102,7 +102,7 @@ describe("source ingestion baseline", () => {
         account,
         topic: aiWorkflowTopic(),
         materials: [material, material],
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         collectedAt: now
       })
     );
@@ -112,7 +112,7 @@ describe("source ingestion baseline", () => {
         account,
         topic: aiWorkflowTopic(),
         materials: [sourceMaterials(account).find((candidate) => candidate.id === "material-excluded-politics") as SourceMaterialInput],
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         collectedAt: now
       })
     );
@@ -126,22 +126,22 @@ describe("source ingestion baseline", () => {
           account,
           topic: aiWorkflowTopic(),
           materials: sourceMaterials(account),
-          recentPosts: recentPosts(account),
+          recentPublishedPosts: recentPublishedPosts(account),
           collectedAt: now,
           materialsLimit
         })
       );
     }
 
-    for (const recentPostsLimit of [0, -1, 1.5]) {
+    for (const recentPublishedPostsLimit of [0, -1, 1.5]) {
       expectLocalError(() =>
         buildSourceContext({
           account,
           topic: aiWorkflowTopic(),
           materials: sourceMaterials(account),
-          recentPosts: recentPosts(account),
+          recentPublishedPosts: recentPublishedPosts(account),
           collectedAt: now,
-          recentPostsLimit
+          recentPublishedPostsLimit
         })
       );
     }
@@ -155,10 +155,10 @@ describe("source ingestion baseline", () => {
         account,
         topic: aiWorkflowTopic(),
         materials: sourceMaterials(account),
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         collectedAt: now,
         materialsLimit: 2,
-        recentPostsLimit: 2
+        recentPublishedPostsLimit: 2
       });
 
       recordSourceContextIngestion({
@@ -181,7 +181,7 @@ describe("source ingestion baseline", () => {
         }
       ]);
       expect(runs[0].input_json).toContain("material-hot-x-1");
-      expect(runs[0].output_json).toContain("recent_post_hashes");
+      expect(runs[0].output_json).toContain("recent_published_post_hashes");
       expect(repo.listEvidenceRefsForAccount(account.account_uuid)).toHaveLength(2);
       expect(repo.listEvidenceRefsForAccount(accountByKey("en-tech").account_uuid)).toHaveLength(0);
       expect(repo.listAuditEventsForAccount(account.account_uuid)).toMatchObject([
@@ -205,7 +205,7 @@ describe("source ingestion baseline", () => {
         account,
         topic: aiWorkflowTopic(),
         materials: sourceMaterials(account),
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         collectedAt: now,
         materialsLimit: 2
       });
@@ -280,10 +280,10 @@ function initialPrompt(accountKey: string): EditorialPrompt {
 
 function aiWorkflowTopic() {
   return {
-    id: "topic-ai-workflow-memory",
-    label: "AI workflow memory",
+    id: "topic-ai-workflow-context",
+    label: "AI workflow context",
     reason: "近期高赞帖和资料都在讨论 agent 如何把经验沉淀到工作流。",
-    keywords: ["AI", "workflow", "memory"]
+    keywords: ["AI", "workflow", "context"]
   };
 }
 
@@ -294,9 +294,9 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
       accountUuid: account.account_uuid,
       sourceType: "web_page",
       provider: "manual_fixture",
-      sourceRef: "article:ai-workflow-memory",
-      sourceUrl: "https://example.com/ai-workflow-memory",
-      title: "AI workflow memory article",
+      sourceRef: "article:ai-workflow-context",
+      sourceUrl: "https://example.com/ai-workflow-context",
+      title: "AI workflow context article",
       summary: "文章重新核验了 agent 产品为什么需要把判断过程沉淀到工作流。",
       capturedAt: "2026-06-23T05:45:00.000Z",
       topicTags: ["AI", "workflow"]
@@ -308,7 +308,7 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
       provider: "twitterapi.io",
       sourceRef: "tweet:hot-ai-workflow",
       title: "High engagement X post about AI workflows",
-      text: "AI workflow memory is becoming a visible topic among builders.",
+      text: "AI workflow context is becoming a visible topic among builders.",
       capturedAt: "2026-06-23T05:50:00.000Z",
       topicTags: ["AI", "workflow"],
       authorHandle: "example_author",
@@ -333,28 +333,25 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
   ];
 }
 
-function recentPosts(account: AccountConfig): RecentPostInput[] {
+function recentPublishedPosts(account: AccountConfig): RecentPublishedPostInput[] {
   return [
     {
       id: "recent-1",
       accountUuid: account.account_uuid,
       text: "AI 工具真正的价值，是把重复劳动变成可以复用的判断。",
-      postedAt: "2026-06-22T10:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-22T10:00:00.000Z",
     },
     {
       id: "recent-2",
       accountUuid: account.account_uuid,
       text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
-      postedAt: "2026-06-22T16:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-22T16:00:00.000Z",
     },
     {
       id: "recent-3",
       accountUuid: account.account_uuid,
       text: "越是想让系统自动化，越要先把人工判断写清楚。",
-      postedAt: "2026-06-21T16:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-21T16:00:00.000Z",
     }
   ];
 }

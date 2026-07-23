@@ -27,11 +27,10 @@ export type DraftEvidenceMaterial = {
   capturedAt: string;
 };
 
-export type RecentAccountPost = {
+export type RecentPublishedPost = {
   id: string;
   text: string;
-  postedAt: string;
-  source: "local_ledger" | "public_x" | "manual";
+  publishedAt: string;
 };
 
 export type DraftRunInputPackage = {
@@ -53,7 +52,7 @@ export type DraftRunInputPackage = {
   };
   topic: CandidateTopic;
   materials: DraftEvidenceMaterial[];
-  recentPosts: RecentAccountPost[];
+  recentPublishedPosts: RecentPublishedPost[];
   guardrails: {
     externalPostTextMode: "natural_plain_text";
     structuredInternalPayloadAllowed: true;
@@ -84,8 +83,7 @@ export type DuplicateCheckResult = {
   matchedPost?: {
     id: string;
     textSha256: string;
-    postedAt: string;
-    source: RecentAccountPost["source"];
+    publishedAt: string;
   };
 };
 
@@ -124,7 +122,6 @@ const defaultDuplicateThreshold = 0.72;
 const nonEmptyStringSchema = z.string().trim().min(1);
 const isoDateTimeSchema = z.string().datetime();
 const evidenceSourceTypeSchema = z.enum(["public_x_post", "public_x_search", "web_page", "manual_note", "runtime_snapshot"]);
-const recentPostSourceSchema = z.enum(["local_ledger", "public_x", "manual"]);
 const urlPattern = /https?:\/\/[^\s)]+/gi;
 const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 
@@ -150,12 +147,11 @@ const evidenceMaterialSchema = z
   })
   .strict();
 
-const recentAccountPostSchema = z
+const recentPublishedPostSchema = z
   .object({
     id: nonEmptyStringSchema,
     text: nonEmptyStringSchema,
-    postedAt: isoDateTimeSchema,
-    source: recentPostSourceSchema
+    publishedAt: isoDateTimeSchema
   })
   .strict();
 
@@ -190,7 +186,7 @@ const writableDraftRunInputPackageSchema = z.object({
     keywords: z.array(nonEmptyStringSchema).default([])
   }),
   materials: z.array(evidenceMaterialSchema).min(1),
-  recentPosts: z.array(recentAccountPostSchema),
+  recentPublishedPosts: z.array(recentPublishedPostSchema),
   guardrails: z.object({
     externalPostTextMode: z.literal("natural_plain_text"),
     structuredInternalPayloadAllowed: z.literal(true),
@@ -219,7 +215,7 @@ export function createDraftRunInputPackage(input: {
   prompt: EditorialPrompt;
   topic: CandidateTopic;
   materials: DraftEvidenceMaterial[];
-  recentPosts: RecentAccountPost[];
+  recentPublishedPosts: RecentPublishedPost[];
 }): DraftRunInputPackage {
   if (input.configSnapshot.account_uuid !== input.account.account_uuid) {
     throw pipelineError("config snapshot belongs to a different account");
@@ -238,7 +234,7 @@ export function createDraftRunInputPackage(input: {
   };
   const materials = parseWithSchema(z.array(evidenceMaterialSchema).min(1), input.materials, "draft materials are invalid");
   assertUnique(materials.map((material) => material.id), "material id");
-  const recentPosts = parseWithSchema(z.array(recentAccountPostSchema), input.recentPosts, "recent account posts are invalid");
+  const recentPublishedPosts = parseWithSchema(z.array(recentPublishedPostSchema), input.recentPublishedPosts, "recent published posts are invalid");
   const accountTopics = accountTopicsForDraft(input.account, topic);
 
   return {
@@ -263,7 +259,7 @@ export function createDraftRunInputPackage(input: {
       keywords: topic.keywords ?? []
     },
     materials,
-    recentPosts,
+    recentPublishedPosts,
     guardrails: {
       externalPostTextMode: "natural_plain_text",
       structuredInternalPayloadAllowed: true,
@@ -309,14 +305,14 @@ export function parseAiPostingDraftOutput(input: {
 
 export function evaluateDraftForPosting(input: {
   draft: AiPostingDraft;
-  recentPosts: RecentAccountPost[];
+  recentPublishedPosts: RecentPublishedPost[];
   duplicateThreshold?: number;
 }): DraftPostingGate {
-  const recentPosts = parseWithSchema(z.array(recentAccountPostSchema), input.recentPosts, "recent account posts are invalid");
+  const recentPublishedPosts = parseWithSchema(z.array(recentPublishedPostSchema), input.recentPublishedPosts, "recent published posts are invalid");
   const styleViolations = findExternalPostTextViolations(input.draft.postText);
-  const duplicateCheck = checkRecentPostDuplication({
+  const duplicateCheck = checkRecentPublishedPostDuplication({
     postText: input.draft.postText,
-    recentPosts,
+    recentPublishedPosts,
     threshold: input.duplicateThreshold
   });
   const reasons: DraftPostingGateReason[] = [
@@ -325,7 +321,7 @@ export function evaluateDraftForPosting(input: {
       ? [
           {
             code: "recent_duplicate" as const,
-            message: `draft is too similar to recent post: ${duplicateCheck.matchedPost?.id ?? "unknown"}`
+            message: `draft is too similar to a recently published post: ${duplicateCheck.matchedPost?.id ?? "unknown"}`
           }
         ]
       : [])
@@ -352,9 +348,9 @@ export function evaluateDraftForPosting(input: {
   };
 }
 
-export function checkRecentPostDuplication(input: {
+export function checkRecentPublishedPostDuplication(input: {
   postText: string;
-  recentPosts: RecentAccountPost[];
+  recentPublishedPosts: RecentPublishedPost[];
   threshold?: number;
 }): DuplicateCheckResult {
   const threshold = input.threshold ?? defaultDuplicateThreshold;
@@ -375,7 +371,7 @@ export function checkRecentPostDuplication(input: {
     method: "none"
   };
 
-  for (const post of input.recentPosts) {
+  for (const post of input.recentPublishedPosts) {
     const normalizedPost = normalizeForSimilarity(post.text);
     if (!normalizedPost) {
       continue;
@@ -392,8 +388,7 @@ export function checkRecentPostDuplication(input: {
         matchedPost: {
           id: post.id,
           textSha256: sha256(post.text),
-          postedAt: post.postedAt,
-          source: post.source
+          publishedAt: post.publishedAt
         }
       };
     }
@@ -604,7 +599,7 @@ function sanitizeWritableDraftRunInputPackage(inputPackage: DraftRunInputPackage
       keywords: parsed.topic.keywords ?? []
     },
     materials: parsed.materials,
-    recentPosts: parsed.recentPosts,
+    recentPublishedPosts: parsed.recentPublishedPosts,
     guardrails: parsed.guardrails
   };
 }

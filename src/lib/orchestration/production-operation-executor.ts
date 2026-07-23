@@ -3,13 +3,13 @@ import { z } from "zod";
 import { createAccountConfigSnapshot, resolveAccountRef, type AccountConfig, type AccountConfigSnapshot, type AccountRegistry } from "../accounts/registry";
 import type { EditorialPrompt } from "../accounts/account-prompt";
 import { ApiError } from "../api/errors";
+import { loadRecentPublishedPosts } from "../context/recent-published-posts";
 import { derivePublicXSearchQueriesFromPrompt } from "../context/source-queries";
 import { collectAccountPublicXSourceBatch, type PublicXSourceCollectionResult } from "../context/source-collection";
 import {
   buildSourceContext,
   createDraftInputPackageFromSourceContext,
   recordSourceContextIngestion,
-  type RecentPostInput,
   type SourceContextPackage
 } from "../context/source-ingestion";
 import {
@@ -20,14 +20,13 @@ import {
   type DraftPostingGate,
   type DraftRunInputPackage
 } from "../drafts/ai-posting-pipeline";
-import { buildAccountMemory, type AccountMemorySnapshot } from "../memory/account-memory";
 import { deliverManualNotification, type ManualNotificationDeliveryResult, type TelegramNotificationSender } from "../notifications/manual-notification";
 import { evaluateAutomationPolicy, type AutomationPolicyContext, type AutomationPolicyDecision, type PostingCandidate } from "../policy/automation";
 import type { ProductionDraftGenerationResult, ProductionDraftGenerator } from "../llm/production-draft-generator";
 import type { PublicXDataProvider, PublicXPostSnapshot } from "../providers/public-x";
 import type { XPostInput, XPostOutput } from "../providers/x-official-publisher";
 import { reportProgress, type ProgressReporter } from "../progress";
-import type { RuntimeRepository, StoredAiAction, StoredAiDecision, StoredAiRun } from "../storage/repositories";
+import type { RuntimeRepository } from "../storage/repositories";
 import { buildTopicRadar, recordTopicRadarSelection, type TopicRadarPackage } from "../topics/topic-radar";
 import type { OnlineOperationContext, OnlineOperationExecutor, OnlineOperationExecutorResult } from "./online-runner";
 
@@ -47,15 +46,13 @@ export type ProductionOperationExecutorInput = {
   autoPoster: ProductionAutoPoster;
   notificationSender: TelegramNotificationSender;
   loadPrompt: () => Promise<EditorialPrompt> | EditorialPrompt;
-  recentPosts?: RecentPostInput[];
   configSnapshotId?: string;
   maxQueries?: number;
   perQueryLimit?: number;
   candidatesLimit?: number;
   duplicateThreshold?: number;
   materialsLimit?: number;
-  recentPostsLimit?: number;
-  memoryTraceLimit?: number;
+  recentPublishedPostsLimit?: number;
   onProgress?: ProgressReporter;
 };
 
@@ -164,16 +161,8 @@ async function runProductionOperation(
     return summarizeEmptyCollection(sourceCollection, configSnapshotId);
   }
 
-  reportProgress(input.onProgress, "production_operation.memory.start", { trace_limit: input.memoryTraceLimit ?? "default" });
-  const memory = buildAccountMemory({
-    repo: input.repo,
-    account,
-    capturedAt: context.startedAt,
-    traceLimit: input.memoryTraceLimit
-  });
-  reportProgress(input.onProgress, "production_operation.memory.ok", { trace_count: memory.traceSummaries.length });
   const prompt = promptForSource ?? await input.loadPrompt();
-  const recentPosts = input.recentPosts ?? buildRecentPostsFromLedger(input.repo, account.account_uuid, input.recentPostsLimit ?? 50);
+  const recentPublishedPosts = loadRecentPublishedPosts(input.repo, account.account_uuid, input.recentPublishedPostsLimit ?? 50);
 
   reportProgress(input.onProgress, "production_operation.topic_radar.start", { material_count: sourceCollection.materials.length });
   const topicRadar = buildTopicRadar({
@@ -182,7 +171,7 @@ async function runProductionOperation(
     configSnapshotId,
     prompt,
     materials: sourceCollection.materials,
-    recentPosts,
+    recentPublishedPosts,
     observedAt: context.startedAt,
     candidatesLimit: input.candidatesLimit,
     duplicateThreshold: input.duplicateThreshold
@@ -205,10 +194,10 @@ async function runProductionOperation(
     account,
     topic: topicRadar.selectedTopic,
     materials: sourceCollection.materials,
-    recentPosts,
+    recentPublishedPosts,
     collectedAt: context.startedAt,
     materialsLimit: input.materialsLimit,
-    recentPostsLimit: input.recentPostsLimit
+    recentPublishedPostsLimit: input.recentPublishedPostsLimit
   });
   recordSourceContextIngestion({
     repo: input.repo,
@@ -222,7 +211,7 @@ async function runProductionOperation(
   });
   reportProgress(input.onProgress, "production_operation.source_context.ok", {
     material_count: sourceContext.materials.length,
-    recent_post_count: sourceContext.recentPosts.length
+    recent_published_post_count: sourceContext.recentPublishedPosts.length
   });
 
   const draftInput = createDraftInputPackageFromSourceContext({
@@ -241,7 +230,6 @@ async function runProductionOperation(
     generator: input.draftGenerator,
     inputPackage: draftInput,
     prompt,
-    memory,
     runId: ids.draftRunId,
     auditEventId: ids.draftAuditEventId,
     apiAuditId: ids.llmApiAuditId,
@@ -282,7 +270,7 @@ async function runProductionOperation(
 
   const draftGate = evaluateDraftForPosting({
     draft,
-    recentPosts: draftInput.recentPosts,
+    recentPublishedPosts: draftInput.recentPublishedPosts,
     duplicateThreshold: input.duplicateThreshold
   });
   if (draftGate.status === "blocked") {
@@ -301,7 +289,6 @@ async function runProductionOperation(
       sourceCollection,
       topicRadar,
       sourceContext,
-      memory,
       draft,
       draftGate,
       finalAction: { kind: "draft_blocked", actionId: ids.finalActionId },
@@ -373,7 +360,6 @@ async function runProductionOperation(
     sourceCollection,
     topicRadar,
     sourceContext,
-    memory,
     draft,
     draftGate,
     policyDecision,
@@ -387,7 +373,6 @@ async function generateDraftWithLedger(input: {
   generator: ProductionDraftGenerator;
   inputPackage: Parameters<ProductionDraftGenerator["generateDraft"]>[0]["inputPackage"];
   prompt: EditorialPrompt;
-  memory: AccountMemorySnapshot;
   runId: string;
   auditEventId: string;
   apiAuditId: string;
@@ -398,7 +383,6 @@ async function generateDraftWithLedger(input: {
     const generation = await input.generator.generateDraft({
       inputPackage: input.inputPackage,
       prompt: input.prompt,
-      memory: input.memory,
       requestedAt: input.now
     });
     input.repo.recordApiCallAudit({
@@ -1156,45 +1140,10 @@ function buildProductionPolicyContext(input: {
   };
 }
 
-function buildRecentPostsFromLedger(repo: RuntimeRepository, accountUuid: string, limit: number): RecentPostInput[] {
-  const runs = repo.listAiRunsForAccount(accountUuid);
-  const decisions = repo.listAiDecisionsForAccount(accountUuid);
-  const actions = repo.listAiActionsForAccount(accountUuid);
-  const policyRunsByDecisionId = new Map(decisions.map((decision) => [decision.id, decision.ai_run_id]));
-  const runsById = new Map(runs.map((run) => [run.id, run]));
-  const postedTraceIds = new Set(
-    actions
-      .filter((action) => action.action_type === "x_official_auto_post" && action.status === "succeeded")
-      .map((action) => traceIdForAction(action, policyRunsByDecisionId, runsById))
-      .filter((traceId): traceId is string => Boolean(traceId))
-  );
-
-  return runs
-    .filter((run) => run.purpose === "ai_posting_draft" && run.status === "succeeded" && postedTraceIds.has(run.trace_id))
-    .map((run): RecentPostInput | undefined => {
-      const output = parseJsonObject(run.output_json);
-      const text = stringValue(output.post_text);
-      if (!text) {
-        return undefined;
-      }
-      return {
-        id: stringValue(output.draft_id) ?? run.id,
-        accountUuid,
-        text,
-        postedAt: run.finished_at ?? run.started_at,
-        source: "local_ledger"
-      };
-    })
-    .filter((post): post is RecentPostInput => Boolean(post))
-    .sort((left, right) => Date.parse(right.postedAt) - Date.parse(left.postedAt) || left.id.localeCompare(right.id))
-    .slice(0, limit);
-}
-
 function summarizeCompleted(input: {
   sourceCollection: PublicXSourceCollectionResult;
   topicRadar: TopicRadarPackage;
   sourceContext: SourceContextPackage;
-  memory: AccountMemorySnapshot;
   draft: AiPostingDraft;
   draftGate: DraftPostingGate;
   policyDecision?: AutomationPolicyDecision;
@@ -1219,8 +1168,7 @@ function summarizeCompleted(input: {
       selected_topic_label: input.topicRadar.selectedTopic.label,
       candidate_count: input.topicRadar.candidates.length,
       source_context_material_count: input.sourceContext.materials.length,
-      recent_post_count: input.sourceContext.recentPosts.length,
-      memory_trace_count: input.memory.traceSummaries.length,
+      recent_published_post_count: input.sourceContext.recentPublishedPosts.length,
       draft_id: input.draft.id,
       draft_gate_status: input.draftGate.status,
       policy_outcome: input.policyDecision?.outcome,
@@ -1317,16 +1265,6 @@ function seedRegistry(repo: RuntimeRepository, registry: AccountRegistry, now: s
   for (const identity of registry.config.x_identities) {
     repo.upsertXIdentity(identity);
   }
-}
-
-function traceIdForAction(action: StoredAiAction, policyRunsByDecisionId: Map<string, string>, runsById: Map<string, StoredAiRun>): string | undefined {
-  if (action.ai_run_id) {
-    return runsById.get(action.ai_run_id)?.trace_id;
-  }
-  if (action.decision_id) {
-    return runsById.get(policyRunsByDecisionId.get(action.decision_id) ?? "")?.trace_id;
-  }
-  return undefined;
 }
 
 function outcomeForFinalAction(finalAction: ProductionOperationFinalAction): "completed" | "skipped" | "failed" {

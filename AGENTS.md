@@ -4,7 +4,7 @@
 
 PostFoundry 的最终目标是让 Codex 中的 AI 成为少量自有 X 账号的长期运营助手：持续统计热点、查找和核验资料、形成选题、生成草稿、排程发布、读取表现数据并复盘经验。
 
-这个项目不是水军系统、刷量系统或批量账号操控系统。它不做自动点赞、关注、骚扰式回复、互赞互转、趋势操纵、网页登录自动化或反检测浏览器。账号内容应像一个长期经营的真人账号一样自然、有观点、有节奏、有记忆，但系统必须保持可审计、可配置、可回放，并且不伪造互动、不绕过平台规则。
+这个项目不是水军系统、刷量系统或批量账号操控系统。它不做自动点赞、关注、骚扰式回复、互赞互转、趋势操纵、网页登录自动化或反检测浏览器。账号内容应像一个长期经营的真人账号一样自然、有观点、有节奏、有连续性，但系统必须保持可审计、可配置、可回放，并且不伪造互动、不绕过平台规则。
 
 后续任务如果在“工程基础设施”和“运营闭环”之间取舍，应优先服务这个闭环：
 
@@ -13,7 +13,7 @@ PostFoundry 的最终目标是让 Codex 中的 AI 成为少量自有 X 账号的
 * 生成符合账号风格的自然草稿。
 * 在安全边界内排程和发帖。
 * 用第三方公开数据 API 读取表现和评论。
-* 把结果沉淀为账号级复盘记忆。
+* 把表现和评论保存为客观审计事实，由运营者或外层 Codex 显式调整账号 prompt。
 
 ## X Access Boundary
 
@@ -39,6 +39,8 @@ PostFoundry production drafting uses the Codex CLI runtime available in the curr
 Use `just local-codex-version` and `just local-codex-status` for local checks. `just debug-online-codex-smoke` performs a real Codex model call and is manual-only. Production draft generation also calls `codex exec`; default tests and Close Gate must use fake/offline runners rather than real Codex calls.
 
 Production and debug drafting must use a fresh `codex exec --ephemeral` invocation every time. PostFoundry must not resume Codex threads, persist thread ids, read or write session metadata, or expose session directory, age, and reset controls. Stable editorial behavior comes from the complete account prompt and current-run inputs, not hidden conversation history.
+
+The account prompt is the only persistent editorial state. Production must not derive or inject editorial guidance from the ledger. It may pass minimal same-account recently published posts only for topic and wording duplicate avoidance.
 
 `prod-online-run-once` may accept a one-time operator prompt for a single manual run. Treat it as temporary context for source collection and drafting, not as persistent account strategy. Do not add one-time prompt support to the loop entrypoint.
 

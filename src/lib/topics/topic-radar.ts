@@ -3,9 +3,9 @@ import { z } from "zod";
 import type { EditorialPrompt } from "../accounts/account-prompt";
 import type { AccountConfig, AccountConfigSnapshot } from "../accounts/registry";
 import { ApiError } from "../api/errors";
-import type { CandidateTopic, DraftEvidenceMaterial, DraftEvidenceSourceType, RecentAccountPost } from "../drafts/ai-posting-pipeline";
+import type { CandidateTopic, DraftEvidenceMaterial, DraftEvidenceSourceType, RecentPublishedPost } from "../drafts/ai-posting-pipeline";
 import { derivePublicXSearchQueriesFromPrompt } from "../context/source-queries";
-import type { RecentPostInput, SourceEngagementMetrics, SourceMaterialInput } from "../context/source-ingestion";
+import type { RecentPublishedPostInput, SourceEngagementMetrics, SourceMaterialInput } from "../context/source-ingestion";
 import type { RuntimeRepository } from "../storage/repositories";
 
 export type TopicRadarCandidateStatus = "eligible" | "suppressed_recent_duplicate";
@@ -48,7 +48,7 @@ export type TopicRadarPackage = {
   };
   materials: DraftEvidenceMaterial[];
   materialScores: Record<string, number>;
-  recentPosts: RecentAccountPost[];
+  recentPublishedPosts: RecentPublishedPost[];
   candidates: TopicRadarCandidate[];
   selectedTopic: CandidateTopic;
   selection: {
@@ -75,7 +75,7 @@ export type BuildTopicRadarInput = {
   configSnapshotId?: string;
   prompt: EditorialPrompt;
   materials: SourceMaterialInput[];
-  recentPosts: RecentPostInput[];
+  recentPublishedPosts: RecentPublishedPostInput[];
   observedAt: string;
   candidatesLimit?: number;
   duplicateThreshold?: number;
@@ -121,7 +121,6 @@ const isoDateTimeSchema = z.string().datetime();
 const positiveIntegerSchema = z.number().int().positive();
 const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 const evidenceSourceTypeSchema = z.enum(["public_x_post", "public_x_search", "web_page", "manual_note", "runtime_snapshot"]);
-const recentPostSourceSchema = z.enum(["local_ledger", "public_x", "manual"]);
 const urlPattern = /https?:\/\/[^\s)]+/gi;
 
 const engagementSchema = z
@@ -161,22 +160,20 @@ const sourceMaterialInputSchema = z
     }
   });
 
-const recentPostInputSchema = z
+const recentPublishedPostInputSchema = z
   .object({
     id: nonEmptyStringSchema,
     accountUuid: z.string().uuid(),
     text: nonEmptyStringSchema,
-    postedAt: isoDateTimeSchema,
-    source: recentPostSourceSchema
+    publishedAt: isoDateTimeSchema
   })
   .strict();
 
-const recentAccountPostSchema = z
+const recentPublishedPostSchema = z
   .object({
     id: nonEmptyStringSchema,
     text: nonEmptyStringSchema,
-    postedAt: isoDateTimeSchema,
-    source: recentPostSourceSchema
+    publishedAt: isoDateTimeSchema
   })
   .strict();
 
@@ -254,7 +251,7 @@ const topicRadarPackageSchema = z
       .strict(),
     materials: z.array(draftEvidenceMaterialSchema).min(1),
     materialScores: z.record(z.number().nonnegative()),
-    recentPosts: z.array(recentAccountPostSchema),
+    recentPublishedPosts: z.array(recentPublishedPostSchema),
     candidates: z.array(topicRadarCandidateSchema).min(1),
     selectedTopic: candidateTopicSchema,
     selection: z
@@ -298,16 +295,20 @@ export function buildTopicRadar(input: BuildTopicRadarInput): TopicRadarPackage 
       engagement: material.engagement
     })
   );
-  const recentPosts = parseWithSchema(z.array(recentPostInputSchema), input.recentPosts, "recent account posts are invalid");
+  const recentPublishedPosts = parseWithSchema(
+    z.array(recentPublishedPostInputSchema),
+    input.recentPublishedPosts,
+    "recent published posts are invalid"
+  );
   const accountTopics = accountTopicsForRadar(input.account, input.prompt);
   assertUnique(parsedMaterials.map((material) => material.id), "source material id");
-  assertUnique(recentPosts.map((post) => post.id), "recent post id");
+  assertUnique(recentPublishedPosts.map((post) => post.id), "recent published post id");
 
   for (const material of parsedMaterials) {
     assertAccountScope(material.accountUuid, input.account.account_uuid, "source material");
   }
-  for (const post of recentPosts) {
-    assertAccountScope(post.accountUuid, input.account.account_uuid, "recent post");
+  for (const post of recentPublishedPosts) {
+    assertAccountScope(post.accountUuid, input.account.account_uuid, "recent published post");
   }
 
   const groups = new Map<string, CandidateGroup>();
@@ -358,7 +359,7 @@ export function buildTopicRadar(input: BuildTopicRadarInput): TopicRadarPackage 
       buildCandidateFromGroup({
         account: input.account,
         group,
-        recentPosts,
+        recentPublishedPosts,
         duplicateThreshold
       })
     )
@@ -401,13 +402,12 @@ export function buildTopicRadar(input: BuildTopicRadarInput): TopicRadarPackage 
     },
     materials,
     materialScores,
-    recentPosts: recentPosts
-      .sort((left, right) => Date.parse(right.postedAt) - Date.parse(left.postedAt) || left.id.localeCompare(right.id))
+    recentPublishedPosts: recentPublishedPosts
+      .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt) || left.id.localeCompare(right.id))
       .map((post) => ({
         id: post.id,
         text: post.text,
-        postedAt: post.postedAt,
-        source: post.source
+        publishedAt: post.publishedAt
       })),
     candidates,
     selectedTopic: selected.topic,
@@ -460,7 +460,7 @@ export function recordTopicRadarSelection(input: RecordTopicRadarSelectionInput)
         prompt_path: radar.prompt.promptPath,
         observed_at: radar.observedAt,
         material_ids: radar.materials.map((material) => material.id),
-        recent_post_hashes: Object.fromEntries(radar.recentPosts.map((post) => [post.id, sha256(post.text)])),
+        recent_published_post_hashes: Object.fromEntries(radar.recentPublishedPosts.map((post) => [post.id, sha256(post.text)])),
         guardrails: radar.guardrails
       },
       output: {
@@ -525,7 +525,7 @@ export function recordTopicRadarSelection(input: RecordTopicRadarSelectionInput)
 function buildCandidateFromGroup(input: {
   account: AccountConfig;
   group: CandidateGroup;
-  recentPosts: RecentAccountPost[];
+  recentPublishedPosts: RecentPublishedPost[];
   duplicateThreshold: number;
 }): TopicRadarCandidate {
   const materials = [...input.group.materials.values()].sort((left, right) => right.score - left.score || left.material.id.localeCompare(right.material.id));
@@ -541,7 +541,7 @@ function buildCandidateFromGroup(input: {
     ...input.group.accountTopicMatches
   ]).slice(0, 12);
   const candidateText = [label, ...keywords, ...materials.slice(0, 3).map((item) => item.material.summary ?? item.material.text ?? "")].join(" ");
-  const recentSimilarity = roundScore(maxRecentSimilarity(candidateText, input.recentPosts));
+  const recentSimilarity = roundScore(maxRecentSimilarity(candidateText, input.recentPublishedPosts));
   const rawScore = roundScore(materials.reduce((total, item) => total + item.score, 0) + diversityBonus(materials));
   const status: TopicRadarCandidateStatus = recentSimilarity >= input.duplicateThreshold ? "suppressed_recent_duplicate" : "eligible";
   const score = roundScore(rawScore - recentSimilarity * 10);
@@ -664,7 +664,7 @@ function sanitizeTopicRadar(radar: TopicRadarPackage): TopicRadarPackage {
     prompt: parsed.prompt,
     materials: parsed.materials,
     materialScores: parsed.materialScores,
-    recentPosts: parsed.recentPosts,
+    recentPublishedPosts: parsed.recentPublishedPosts,
     candidates: parsed.candidates.map((candidate) => ({
       ...candidate,
       topic: {
@@ -819,14 +819,14 @@ function materialTitle(material: ParsedSourceMaterial): string {
   return material.title ?? trimSummary(material.summary ?? material.text ?? material.id);
 }
 
-function maxRecentSimilarity(candidateText: string, recentPosts: RecentAccountPost[]): number {
+function maxRecentSimilarity(candidateText: string, recentPublishedPosts: RecentPublishedPost[]): number {
   const candidate = normalizeForSimilarity(candidateText);
   if (!candidate) {
     return 0;
   }
 
   let maxSimilarity = 0;
-  for (const post of recentPosts) {
+  for (const post of recentPublishedPosts) {
     const recent = normalizeForSimilarity(post.text);
     if (!recent) {
       continue;

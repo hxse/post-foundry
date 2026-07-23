@@ -411,7 +411,7 @@ function fakePublicXProvider(): PublicXDataProvider & { calls: PublicXSearchInpu
         AI: [
           {
             id: "tweet-shared",
-            text: "Shared source text about durable AI workflow memory.",
+            text: "Shared source text about durable AI workflow context.",
             authorHandle: "shared_author",
             likeCount: 100
           },
@@ -425,7 +425,7 @@ function fakePublicXProvider(): PublicXDataProvider & { calls: PublicXSearchInpu
         open_source: [
           {
             id: "tweet-shared",
-            text: "Shared source text about durable AI workflow memory.",
+            text: "Shared source text about durable AI workflow context.",
             authorHandle: "shared_author",
             likeCount: 100
           },

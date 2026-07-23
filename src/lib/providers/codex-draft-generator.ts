@@ -278,7 +278,8 @@ function buildDraftPrompt(input: ProductionDraftGenerationInput, enableSearch: b
     "Never open x.com. Public X facts must come from the supplied evidence materials only.",
     enableSearch
       ? "You may use non-X web search when the Codex runtime exposes it for verification/background; if a new web fact is central but not represented in evidence, include its source URL in urls so downstream policy routes it to human review."
-      : "Do not use web search; rely only on supplied evidence materials and memory.",
+      : "Do not use web search; rely only on the editorial prompt and supplied evidence materials.",
+    "Recent published posts are provided only to avoid repeating topics or wording. Do not treat them as evidence of what performs well.",
     "The external post_text must be natural plain text, concise, Chinese-first, and may keep necessary English technical terms.",
     "Write like a real person on X, not like a consulting report, research note, policy brief, announcement, or slide summary.",
     "Avoid stiff templates such as 'X is often mistaken for Y; it is really Z', 'the timeline looks far away but is not generous', and dense abstract noun piles.",
@@ -294,17 +295,7 @@ function buildDraftPrompt(input: ProductionDraftGenerationInput, enableSearch: b
         editorial_prompt: input.prompt.prompt,
         topic: input.inputPackage.topic,
         materials: input.inputPackage.materials,
-        recent_posts: input.inputPackage.recentPosts,
-        memory: input.memory
-          ? {
-              captured_at: input.memory.capturedAt,
-              outcome_counts: input.memory.outcomeCounts,
-              lifetime_stats: input.memory.lifetimeStats,
-              topic_memory: input.memory.topicMemory.slice(0, 5),
-              recent_trace_hints: input.memory.traceSummaries.slice(0, 5),
-              next_run_hints: input.memory.nextRunHints.slice(0, 10)
-            }
-          : undefined,
+        recent_published_posts: input.inputPackage.recentPublishedPosts,
         guardrails: input.inputPackage.guardrails,
         output_contract: {
           draft_id: "stable short id",

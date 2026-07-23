@@ -280,7 +280,7 @@ describe("production run-once source context and topic integration", () => {
           material_count: 3,
           duplicate_material_count: 1,
           source_context_material_count: 3,
-          recent_post_count: 0
+          recent_published_post_count: 0
         }
       });
       expect(promptLoads).toBe(1);
@@ -526,7 +526,7 @@ function fakePublicXProvider(): PublicXDataProvider & { calls: PublicXSearchInpu
         AI: [
           {
             id: "tweet-shared",
-            text: "Shared source text about durable AI workflow memory.",
+            text: "Shared source text about durable AI workflow context.",
             authorHandle: "shared_author",
             likeCount: 100
           },
@@ -540,7 +540,7 @@ function fakePublicXProvider(): PublicXDataProvider & { calls: PublicXSearchInpu
         open_source: [
           {
             id: "tweet-shared",
-            text: "Shared source text about durable AI workflow memory.",
+            text: "Shared source text about durable AI workflow context.",
             authorHandle: "shared_author",
             likeCount: 100
           },

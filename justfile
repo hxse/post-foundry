@@ -14,9 +14,6 @@ test: _node-for-vitest
 test-offline: _node-for-vitest
     bun run test
 
-test-offline-account-memory: _node-for-vitest
-    bun run test:account-memory-offline
-
 test-offline-llm-draft-adapter: _node-for-vitest
     bun run test:llm-draft-adapter-offline
 

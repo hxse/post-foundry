@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { AccountMemorySnapshot } from "../memory/account-memory";
 import { ApiError } from "../api/errors";
 import {
   parseAiPostingDraftOutput,
@@ -8,25 +7,6 @@ import {
   type DraftRunInputPackage
 } from "../drafts/ai-posting-pipeline";
 import type { RuntimeRepository } from "../storage/repositories";
-
-export type DraftLlmMemoryContext = {
-  memorySha256: string;
-  capturedAt: string;
-  outcomeCounts: AccountMemorySnapshot["outcomeCounts"];
-  lifetimeStats: AccountMemorySnapshot["lifetimeStats"];
-  topicMemory: Array<{
-    topicId: string;
-    label: string;
-    selectedCount: number;
-  }>;
-  recentTraceHints: Array<{
-    traceId: string;
-    selectedTopicLabel?: string;
-    policyOutcome?: string;
-    finalActionType?: string;
-  }>;
-  nextRunHints: string[];
-};
 
 export type DraftLlmRequest = {
   kind: "llm_draft_request_v1";
@@ -48,8 +28,7 @@ export type DraftLlmRequest = {
   };
   topic: DraftRunInputPackage["topic"];
   materials: DraftRunInputPackage["materials"];
-  recentPosts: DraftRunInputPackage["recentPosts"];
-  memory?: DraftLlmMemoryContext;
+  recentPublishedPosts: DraftRunInputPackage["recentPublishedPosts"];
   guardrails: {
     outputSchema: "ai_posting_draft_output_v1";
     externalPostTextMode: "natural_plain_text";
@@ -91,7 +70,6 @@ export type DraftLlmAdapterResult = {
 
 export type BuildDraftLlmRequestInput = {
   inputPackage: DraftRunInputPackage;
-  memory?: AccountMemorySnapshot;
   requestedAt: string;
 };
 
@@ -113,34 +91,6 @@ export type RecordDraftLlmAdapterRunInput = {
 const nonEmptyStringSchema = z.string().trim().min(1);
 const isoDateTimeSchema = z.string().datetime();
 const sha256Schema = z.string().length(64).refine((value) => Array.from(value).every((char) => /[a-f0-9]/.test(char)));
-const outcomeCountsSchema = z
-  .object({
-    autoPost: z.number().int().nonnegative(),
-    humanReview: z.number().int().nonnegative(),
-    reject: z.number().int().nonnegative(),
-    defer: z.number().int().nonnegative(),
-    draftBlocked: z.number().int().nonnegative()
-  })
-  .strict();
-const lifetimeStatsSchema = z
-  .object({
-    traceCount: z.number().int().nonnegative(),
-    outcomeCounts: outcomeCountsSchema,
-    actionCounts: z.record(z.number().int().nonnegative()),
-    topTopics: z
-      .array(
-        z
-          .object({
-            topicId: nonEmptyStringSchema,
-            label: nonEmptyStringSchema,
-            selectedCount: z.number().int().positive(),
-            outcomes: outcomeCountsSchema
-          })
-          .strict()
-      )
-      .max(20)
-  })
-  .strict();
 const compactIdentifierSchema = nonEmptyStringSchema.max(128).refine(isCompactIdentifier);
 const usageSchema = z
   .object({
@@ -215,45 +165,15 @@ const draftLlmRequestSchema = z
         })
         .strict()
     ),
-    recentPosts: z.array(
+    recentPublishedPosts: z.array(
       z
         .object({
           id: nonEmptyStringSchema,
           text: nonEmptyStringSchema,
-          postedAt: isoDateTimeSchema,
-          source: z.enum(["local_ledger", "public_x", "manual"])
+          publishedAt: isoDateTimeSchema
         })
         .strict()
     ),
-    memory: z
-      .object({
-        memorySha256: sha256Schema,
-        capturedAt: isoDateTimeSchema,
-        outcomeCounts: outcomeCountsSchema,
-        lifetimeStats: lifetimeStatsSchema,
-        topicMemory: z.array(
-          z
-            .object({
-              topicId: nonEmptyStringSchema,
-              label: nonEmptyStringSchema,
-              selectedCount: z.number().int().positive()
-            })
-            .strict()
-        ),
-        recentTraceHints: z.array(
-          z
-            .object({
-              traceId: nonEmptyStringSchema,
-              selectedTopicLabel: nonEmptyStringSchema.optional(),
-              policyOutcome: nonEmptyStringSchema.optional(),
-              finalActionType: nonEmptyStringSchema.optional()
-            })
-            .strict()
-        ),
-        nextRunHints: z.array(nonEmptyStringSchema)
-      })
-      .strict()
-      .optional(),
     guardrails: z
       .object({
         outputSchema: z.literal("ai_posting_draft_output_v1"),
@@ -285,8 +205,11 @@ const draftLlmAdapterResultSchema = z
   .strict();
 
 export function buildDraftLlmRequest(input: BuildDraftLlmRequestInput): DraftLlmRequest {
+  const unknownKey = Object.keys(input).find((key) => key !== "inputPackage" && key !== "requestedAt");
+  if (unknownKey) {
+    throw draftLlmAdapterError(`draft LLM request input contains unknown property: ${unknownKey}`);
+  }
   const requestedAt = parseIsoDateTime(input.requestedAt, "requestedAt");
-  const memory = input.memory ? compactMemory(input.inputPackage, input.memory) : undefined;
   return parseWithSchema(
     draftLlmRequestSchema,
     {
@@ -305,8 +228,7 @@ export function buildDraftLlmRequest(input: BuildDraftLlmRequestInput): DraftLlm
       prompt: input.inputPackage.prompt,
       topic: input.inputPackage.topic,
       materials: input.inputPackage.materials,
-      recentPosts: input.inputPackage.recentPosts,
-      memory,
+      recentPublishedPosts: input.inputPackage.recentPublishedPosts,
       guardrails: {
         outputSchema: "ai_posting_draft_output_v1",
         externalPostTextMode: "natural_plain_text",
@@ -323,7 +245,10 @@ export function buildDraftLlmRequest(input: BuildDraftLlmRequestInput): DraftLlm
 
 export async function runOfflineDraftLlmAdapter(input: RunOfflineDraftLlmAdapterInput): Promise<DraftLlmAdapterResult> {
   assertOfflineProvider(input.provider);
-  const request = buildDraftLlmRequest(input);
+  const request = buildDraftLlmRequest({
+    inputPackage: input.inputPackage,
+    requestedAt: input.requestedAt
+  });
   const providerResult = await input.provider.generateDraft(request);
   const draft = parseAiPostingDraftOutput({
     inputPackage: input.inputPackage,
@@ -410,30 +335,6 @@ function assertDraftMatchesRequest(request: DraftLlmRequest, draft: AiPostingDra
 
 function isCompactIdentifier(value: string): boolean {
   return Array.from(value).every((char) => /[A-Za-z0-9._:-]/.test(char));
-}
-
-function compactMemory(inputPackage: DraftRunInputPackage, memory: AccountMemorySnapshot): DraftLlmMemoryContext {
-  if (memory.accountUuid !== inputPackage.account.accountUuid || memory.accountKey !== inputPackage.account.accountKey) {
-    throw draftLlmAdapterError("account memory belongs to a different account");
-  }
-  return {
-    memorySha256: stableHash(memory),
-    capturedAt: memory.capturedAt,
-    outcomeCounts: memory.outcomeCounts,
-    lifetimeStats: memory.lifetimeStats,
-    topicMemory: memory.topicMemory.slice(0, 5).map((topic) => ({
-      topicId: topic.topicId,
-      label: topic.label,
-      selectedCount: topic.selectedCount
-    })),
-    recentTraceHints: memory.traceSummaries.slice(0, 5).map((trace) => ({
-      traceId: trace.traceId,
-      selectedTopicLabel: trace.selectedTopic?.label,
-      policyOutcome: trace.policy?.outcome,
-      finalActionType: trace.finalAction?.actionType
-    })),
-    nextRunHints: memory.nextRunHints.slice(0, 10)
-  };
 }
 
 function assertOfflineProvider(provider: OfflineDraftLlmProvider): void {

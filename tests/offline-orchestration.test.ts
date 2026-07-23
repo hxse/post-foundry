@@ -10,7 +10,7 @@ import {
   type AccountConfig,
   type AccountRegistry
 } from "../src/lib/accounts/registry";
-import type { RecentPostInput, SourceMaterialInput } from "../src/lib/context/source-ingestion";
+import type { RecentPublishedPostInput, SourceMaterialInput } from "../src/lib/context/source-ingestion";
 import {
   runOfflineOrchestration,
   type OfflineTelegramNotificationSender
@@ -36,7 +36,7 @@ describe("offline orchestration run baseline", () => {
         configSnapshotId: "snapshot-orch-zh-1",
         prompt: initialPrompt(account.account_key),
         materials: sourceMaterials(account),
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         draftOutput: naturalDraftOutput("draft-orch-auto-1"),
         policyContext: basePolicyContext(),
         notificationSender: sender,
@@ -105,7 +105,7 @@ describe("offline orchestration run baseline", () => {
         configSnapshotId: "snapshot-orch-zh-1",
         prompt: initialPrompt(account.account_key),
         materials: sourceMaterials(account),
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         draftOutput: {
           draft_id: "draft-orch-link-1",
           post_text: "AI 工作流的讨论可以看这份资料：https://example.com/ai-agent-workflow",
@@ -162,7 +162,7 @@ describe("offline orchestration run baseline", () => {
         configSnapshotId: "snapshot-orch-zh-1",
         prompt: initialPrompt(account.account_key),
         materials: sourceMaterials(account),
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         draftOutput: {
           draft_id: "draft-orch-blocked-1",
           post_text: "结论：\n- AI 工作流需要记录判断\n- 再复盘结果",
@@ -217,7 +217,7 @@ describe("offline orchestration run baseline", () => {
           configSnapshotId: "snapshot-orch-zh-1",
           prompt: initialPrompt(account.account_key),
           materials: sourceMaterials(account),
-          recentPosts: recentPosts(account),
+          recentPublishedPosts: recentPublishedPosts(account),
           draftOutput: {
             draft_id: "draft-orch-unsafe-sender-1",
             post_text: "AI 工作流的讨论可以看这份资料：https://example.com/ai-agent-workflow",
@@ -256,7 +256,7 @@ describe("offline orchestration run baseline", () => {
         configSnapshotId: "snapshot-orch-zh-1",
         prompt: initialPrompt(account.account_key),
         materials: sourceMaterials(account),
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         draftOutput: {
           draft_id: "draft-orch-reject-1",
           post_text: "politics 话题不应该混进这个账号。",
@@ -372,7 +372,7 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
       sourceRef: "article:ai-agent-workflow",
       sourceUrl: "https://example.com/ai-agent-workflow",
       title: "AI agent workflow article",
-      summary: "A source that verifies why agent workflows need durable memory and replayable decisions.",
+      summary: "A source that verifies why agent workflows need durable context and replayable decisions.",
       capturedAt: "2026-06-23T08:40:00.000Z",
       topicTags: ["AI", "agent_workflow"]
     },
@@ -397,21 +397,19 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
   ];
 }
 
-function recentPosts(account: AccountConfig): RecentPostInput[] {
+function recentPublishedPosts(account: AccountConfig): RecentPublishedPostInput[] {
   return [
     {
       id: "recent-1",
       accountUuid: account.account_uuid,
       text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
-      postedAt: "2026-06-22T16:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-22T16:00:00.000Z",
     },
     {
       id: "recent-2",
       accountUuid: account.account_uuid,
       text: "越是想让系统自动化，越要先把人工判断写清楚。",
-      postedAt: "2026-06-22T10:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-22T10:00:00.000Z",
     }
   ];
 }

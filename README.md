@@ -68,7 +68,9 @@ Every production and debug draft starts a fresh `codex exec --ephemeral` invocat
 
 Each account must reference one Markdown editorial prompt through `initial_prompt_path`. Account positioning, public X search seeds, source rules, topic rules, writing rules, and reference examples all live in that file; production and debug do not accept a second runtime prompt.
 
-Use `just debug-online-post-preview --account zh-tech` when you want to inspect draft quality with real TwitterAPI.io source collection and real Codex drafting, but without any X post or Telegram notification. The command shares the same account lock and Codex account session as production, writes the local audit ledger, and prints the candidate text between `post_text_begin` and `post_text_end`.
+Draft context contains only that editorial prompt, the selected topic, current evidence, deterministic guardrails, and minimal recently published posts for duplicate avoidance. Ledger metrics, policy outcomes, and historical run-derived guidance are never converted into drafting context.
+
+Use `just debug-online-post-preview --account zh-tech` when you want to inspect draft quality with real TwitterAPI.io source collection and real Codex drafting, but without any X post or Telegram notification. The command shares the same account lock and stateless draft path as production, writes the local audit ledger, and prints the candidate text between `post_text_begin` and `post_text_end`.
 
 Do not add OpenAI API keys to PostFoundry secrets for drafting. Codex CLI login is the supported runtime path.
 

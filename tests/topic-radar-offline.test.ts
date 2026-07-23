@@ -10,7 +10,7 @@ import {
   type AccountConfig
 } from "../src/lib/accounts/registry";
 import { ApiError } from "../src/lib/api/errors";
-import { buildSourceContext, type RecentPostInput, type SourceMaterialInput } from "../src/lib/context/source-ingestion";
+import { buildSourceContext, type RecentPublishedPostInput, type SourceMaterialInput } from "../src/lib/context/source-ingestion";
 import { RuntimeRepository } from "../src/lib/storage/repositories";
 import { applyRuntimeMigrations } from "../src/lib/storage/sqlite";
 import { buildTopicRadar, recordTopicRadarSelection, type TopicRadarPackage } from "../src/lib/topics/topic-radar";
@@ -27,7 +27,7 @@ describe("topic radar baseline", () => {
       configSnapshotId: "snapshot-topic-zh-1",
       prompt: initialPrompt("zh-tech"),
       materials: sourceMaterials(account),
-      recentPosts: recentPosts(account),
+      recentPublishedPosts: recentPublishedPosts(account),
       observedAt: now,
       candidatesLimit: 4
     });
@@ -57,7 +57,7 @@ describe("topic radar baseline", () => {
       account,
       topic: radar.selectedTopic,
       materials: sourceMaterials(account),
-      recentPosts: recentPosts(account),
+      recentPublishedPosts: recentPublishedPosts(account),
       collectedAt: now,
       materialsLimit: 3
     });
@@ -104,7 +104,7 @@ describe("topic radar baseline", () => {
           }
         }
       ],
-      recentPosts: [],
+      recentPublishedPosts: [],
       observedAt: now
     });
 
@@ -120,13 +120,12 @@ describe("topic radar baseline", () => {
       configSnapshot: accountSnapshot("zh-tech"),
       prompt: initialPrompt("zh-tech"),
       materials: sourceMaterials(account),
-      recentPosts: [
+      recentPublishedPosts: [
         {
           id: "recent-duplicate-ai-agent",
           accountUuid: account.account_uuid,
           text: "AI agent workflow is becoming a visible topic among builders because teams want repeatable judgement.",
-          postedAt: "2026-06-23T07:30:00.000Z",
-          source: "local_ledger"
+          publishedAt: "2026-06-23T07:30:00.000Z",
         }
       ],
       observedAt: now,
@@ -155,7 +154,7 @@ describe("topic radar baseline", () => {
             accountUuid: en.account_uuid
           }
         ],
-        recentPosts: recentPosts(zh),
+        recentPublishedPosts: recentPublishedPosts(zh),
         observedAt: now
       })
     );
@@ -171,7 +170,7 @@ describe("topic radar baseline", () => {
             accountUuid: undefined
           } as SourceMaterialInput
         ],
-        recentPosts: recentPosts(zh),
+        recentPublishedPosts: recentPublishedPosts(zh),
         observedAt: now
       })
     );
@@ -182,11 +181,11 @@ describe("topic radar baseline", () => {
         configSnapshot: accountSnapshot("zh-tech"),
         prompt: initialPrompt("zh-tech"),
         materials: sourceMaterials(zh),
-        recentPosts: [
+        recentPublishedPosts: [
           {
-            ...recentPosts(zh)[0],
+            ...recentPublishedPosts(zh)[0],
             accountUuid: undefined
-          } as RecentPostInput
+          } as unknown as RecentPublishedPostInput
         ],
         observedAt: now
       })
@@ -198,7 +197,7 @@ describe("topic radar baseline", () => {
         configSnapshot: accountSnapshot("zh-tech"),
         prompt: initialPrompt("zh-tech"),
         materials: [sourceMaterials(zh)[0], sourceMaterials(zh)[0]],
-        recentPosts: recentPosts(zh),
+        recentPublishedPosts: recentPublishedPosts(zh),
         observedAt: now
       })
     );
@@ -220,7 +219,7 @@ describe("topic radar baseline", () => {
             topicTags: ["daily"]
           }
         ],
-        recentPosts: [],
+        recentPublishedPosts: [],
         observedAt: now
       })
     );
@@ -236,7 +235,7 @@ describe("topic radar baseline", () => {
         configSnapshotId: "snapshot-topic-zh-1",
         prompt: initialPrompt("zh-tech"),
         materials: sourceMaterials(account),
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         observedAt: now
       });
 
@@ -288,7 +287,7 @@ describe("topic radar baseline", () => {
         configSnapshot: accountSnapshot("zh-tech"),
         prompt: initialPrompt("zh-tech"),
         materials: sourceMaterials(account),
-        recentPosts: recentPosts(account),
+        recentPublishedPosts: recentPublishedPosts(account),
         observedAt: now
       });
 
@@ -418,7 +417,7 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
       sourceRef: "article:ai-agent-workflow",
       sourceUrl: "https://example.com/ai-agent-workflow",
       title: "AI agent workflow article",
-      summary: "A source that verifies why agent workflows need durable memory and replayable decisions.",
+      summary: "A source that verifies why agent workflows need durable context and replayable decisions.",
       capturedAt: "2026-06-23T07:40:00.000Z",
       topicTags: ["AI", "agent_workflow"]
     },
@@ -463,21 +462,19 @@ function sourceMaterials(account: AccountConfig): SourceMaterialInput[] {
   ];
 }
 
-function recentPosts(account: AccountConfig): RecentPostInput[] {
+function recentPublishedPosts(account: AccountConfig): RecentPublishedPostInput[] {
   return [
     {
       id: "recent-1",
       accountUuid: account.account_uuid,
       text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
-      postedAt: "2026-06-22T16:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-22T16:00:00.000Z",
     },
     {
       id: "recent-2",
       accountUuid: account.account_uuid,
       text: "越是想让系统自动化，越要先把人工判断写清楚。",
-      postedAt: "2026-06-22T10:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-22T10:00:00.000Z",
     }
   ];
 }

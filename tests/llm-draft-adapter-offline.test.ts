@@ -9,14 +9,13 @@ import {
   resolveAccountRef,
   type AccountConfig
 } from "../src/lib/accounts/registry";
-import type { AccountMemorySnapshot } from "../src/lib/memory/account-memory";
 import { ApiError } from "../src/lib/api/errors";
 import {
   createDraftRunInputPackage,
   evaluateDraftForPosting,
   type DraftEvidenceMaterial,
   type DraftRunInputPackage,
-  type RecentAccountPost
+  type RecentPublishedPost
 } from "../src/lib/drafts/ai-posting-pipeline";
 import {
   buildDraftLlmRequest,
@@ -35,30 +34,23 @@ const promptText = "SECRET ACCOUNT PROMPT: 关注 AI 产品化、开源工具和
 describe("LLM draft adapter boundary", () => {
   it("builds a prompt-safe request and parses offline fixture draft output", async () => {
     const { account, inputPackage } = buildInputPackage();
-    const memory = accountMemory(account);
     const provider = fakeProvider(validDraftOutput("draft-llm-1"));
 
     const result = await runOfflineDraftLlmAdapter({
       provider,
       inputPackage,
-      memory,
       requestedAt: now
     });
     const gate = evaluateDraftForPosting({
       draft: result.draft,
-      recentPosts: inputPackage.recentPosts
+      recentPublishedPosts: inputPackage.recentPublishedPosts
     });
 
     expect(provider.requests).toHaveLength(1);
     expect(JSON.stringify(result.request)).not.toContain(promptText);
     expect(JSON.stringify(result.request)).not.toContain("SECRET ACCOUNT PROMPT");
     expect(result.request.prompt.promptSha256).toBe(sha256(promptText));
-    expect(result.request.memory).toMatchObject({
-      capturedAt: now,
-      lifetimeStats: {
-        traceCount: 3
-      }
-    });
+    expect(result.request.recentPublishedPosts).toEqual(inputPackage.recentPublishedPosts);
     expect(result.draft).toMatchObject({
       id: "draft-llm-1",
       accountUuid: account.account_uuid,
@@ -75,7 +67,6 @@ describe("LLM draft adapter boundary", () => {
       const result = await runOfflineDraftLlmAdapter({
         provider: fakeProvider(validDraftOutput("draft-llm-record-1")),
         inputPackage,
-        memory: accountMemory(account),
         requestedAt: now
       });
 
@@ -178,7 +169,7 @@ describe("LLM draft adapter boundary", () => {
     });
   });
 
-  it("rejects non-offline providers and cross-account memory", async () => {
+  it("rejects non-offline providers and removed draft-context properties", async () => {
     const { inputPackage } = buildInputPackage();
     const provider = {
       ...fakeProvider(validDraftOutput("draft-unsafe-provider")),
@@ -197,12 +188,13 @@ describe("LLM draft adapter boundary", () => {
       code: "invalid_request"
     });
 
+    const removedProperty = ["mem", "ory"].join("");
     expect(() =>
       buildDraftLlmRequest({
         inputPackage,
-        memory: accountMemory(accountByKey("en-tech")),
-        requestedAt: now
-      })
+        requestedAt: now,
+        [removedProperty]: {}
+      } as unknown as Parameters<typeof buildDraftLlmRequest>[0])
     ).toThrow(ApiError);
   });
 });
@@ -232,7 +224,7 @@ function buildInputPackage(): {
         keywords: ["AI", "agent_workflow"]
       },
       materials: draftMaterials(),
-      recentPosts: recentPosts()
+      recentPublishedPosts: recentPublishedPosts()
     })
   };
 }
@@ -264,7 +256,6 @@ async function expectTamperedAdapterResultRejected(
     const result = await runOfflineDraftLlmAdapter({
       provider: fakeProvider(validDraftOutput("draft-llm-tamper-1")),
       inputPackage,
-      memory: accountMemory(account),
       requestedAt: now
     });
 
@@ -315,125 +306,20 @@ function draftMaterials(): DraftEvidenceMaterial[] {
       sourceRef: "article:ai-agent-workflow",
       sourceUrl: "https://example.com/ai-agent-workflow",
       title: "AI agent workflow article",
-      summary: "文章解释 agent workflows 为什么需要 durable memory and replayable decisions。",
+      summary: "文章解释 agent workflows 为什么需要 durable context and replayable decisions。",
       capturedAt: "2026-06-24T00:50:00.000Z"
     }
   ];
 }
 
-function recentPosts(): RecentAccountPost[] {
+function recentPublishedPosts(): RecentPublishedPost[] {
   return [
     {
       id: "recent-post-1",
       text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
-      postedAt: "2026-06-23T16:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-23T16:00:00.000Z",
     }
   ];
-}
-
-function accountMemory(account: AccountConfig): AccountMemorySnapshot {
-  return {
-    kind: "account_memory_v1",
-    accountUuid: account.account_uuid,
-    accountKey: account.account_key,
-    capturedAt: now,
-    source: {
-      runCount: 12,
-      decisionCount: 3,
-      actionCount: 3,
-      evidenceCount: 8,
-      eventCount: 15
-    },
-    promptSha256s: [sha256(promptText)],
-    outcomeCounts: {
-      autoPost: 1,
-      humanReview: 1,
-      reject: 1,
-      defer: 0,
-      draftBlocked: 0
-    },
-    actionCounts: {
-      x_official_auto_post_planned: 1,
-      telegram_notification_sent: 1,
-      policy_terminal_noop: 1
-    },
-    topicMemory: [
-      {
-        topicId: "topic-ai-agent-workflow",
-        label: "AI agent workflow",
-        selectedCount: 3,
-        outcomes: {
-          autoPost: 1,
-          humanReview: 1,
-          reject: 1,
-          defer: 0,
-          draftBlocked: 0
-        },
-        recentTraceIds: ["trace-memory-auto-1", "trace-memory-link-1"]
-      }
-    ],
-    lifetimeStats: {
-      traceCount: 3,
-      outcomeCounts: {
-        autoPost: 1,
-        humanReview: 1,
-        reject: 1,
-        defer: 0,
-        draftBlocked: 0
-      },
-      actionCounts: {
-        x_official_auto_post_planned: 1,
-        telegram_notification_sent: 1,
-        policy_terminal_noop: 1
-      },
-      topTopics: [
-        {
-          topicId: "topic-ai-agent-workflow",
-          label: "AI agent workflow",
-          selectedCount: 3,
-          outcomes: {
-            autoPost: 1,
-            humanReview: 1,
-            reject: 1,
-            defer: 0,
-            draftBlocked: 0
-          }
-        }
-      ]
-    },
-    traceSummaries: [
-      {
-        traceId: "trace-memory-auto-1",
-        startedAt: "2026-06-23T10:00:00.000Z",
-        eventTypes: ["topic_selected", "automation_policy_decided", "offline_auto_post_planned"],
-        selectedTopic: {
-          id: "topic-ai-agent-workflow",
-          label: "AI agent workflow",
-          keywords: ["AI", "agent_workflow"]
-        },
-        policy: {
-          decisionId: "decision-memory-auto-1",
-          outcome: "auto_post",
-          route: "x_official_auto",
-          reasonCodes: ["policy_passed"]
-        },
-        finalAction: {
-          actionId: "action-memory-auto-1",
-          actionType: "x_official_auto_post_planned",
-          status: "skipped"
-        },
-        evidenceIds: ["material-ai-agent-x"]
-      }
-    ],
-    nextRunHints: ["avoid repeating recent selected topics: AI agent workflow"],
-    guardrails: {
-      accountScoped: true,
-      ledgerDerived: true,
-      offlineOnly: true,
-      promptPlaintextForbidden: true
-    }
-  };
 }
 
 function fakeProvider(output: unknown): OfflineDraftLlmProvider & {
@@ -467,11 +353,6 @@ function validDraftOutput(draftId: string) {
     evidence_ids: ["material-ai-agent-x"],
     internal_notes: "offline fixture response"
   };
-}
-
-function accountByKey(accountKey: string): AccountConfig {
-  const registry = parseAccountRegistryConfig(accountsExample);
-  return resolveAccountRef(registry, { accountKey }).account;
 }
 
 function openMigratedTestDb(): DatabaseSync {

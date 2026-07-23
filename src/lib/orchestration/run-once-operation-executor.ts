@@ -9,7 +9,7 @@ import {
   type AccountRegistry
 } from "../accounts/registry";
 import { ApiError } from "../api/errors";
-import type { RecentPostInput, SourceMaterialInput } from "../context/source-ingestion";
+import type { RecentPublishedPostInput, SourceMaterialInput } from "../context/source-ingestion";
 import type { TelegramSendMessageInput } from "../providers/telegram-notifier";
 import type { AutomationPolicyContext } from "../policy/automation";
 import type { RuntimeRepository } from "../storage/repositories";
@@ -66,7 +66,7 @@ async function runFixtureOperation(
     configSnapshotId: input.configSnapshotId ?? `${context.traceId}:config-snapshot`,
     prompt: createEditorialPrompt(account.account_key),
     materials: createFixtureSourceMaterials(account),
-    recentPosts: createFixtureRecentPosts(account),
+    recentPublishedPosts: createFixtureRecentPosts(account),
     draftOutput: createFixtureDraftOutput(mode, context.traceId),
     policyContext: createFixturePolicyContext(now),
     notificationSender: sender,
@@ -147,7 +147,7 @@ function createFixtureSourceMaterials(account: AccountConfig): SourceMaterialInp
       sourceRef: "article:ai-agent-workflow",
       sourceUrl: "https://example.com/ai-agent-workflow",
       title: "AI agent workflow article",
-      summary: "A source that verifies why agent workflows need durable memory and replayable decisions.",
+      summary: "A source that verifies why agent workflows need durable context and replayable decisions.",
       capturedAt: "2026-06-24T02:40:00.000Z",
       topicTags: ["AI", "agent_workflow"]
     },
@@ -172,21 +172,19 @@ function createFixtureSourceMaterials(account: AccountConfig): SourceMaterialInp
   ];
 }
 
-function createFixtureRecentPosts(account: AccountConfig): RecentPostInput[] {
+function createFixtureRecentPosts(account: AccountConfig): RecentPublishedPostInput[] {
   return [
     {
       id: "recent-1",
       accountUuid: account.account_uuid,
       text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
-      postedAt: "2026-06-23T16:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-23T16:00:00.000Z",
     },
     {
       id: "recent-2",
       accountUuid: account.account_uuid,
       text: "越是想让系统自动化，越要先把人工判断写清楚。",
-      postedAt: "2026-06-23T10:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-23T10:00:00.000Z",
     }
   ];
 }

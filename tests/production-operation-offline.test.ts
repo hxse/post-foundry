@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import accountsExample from "./fixtures/accounts";
 import type { EditorialPrompt } from "../src/lib/accounts/account-prompt";
 import { parseAccountRegistryConfig, resolveAccountRef, type AccountConfig, type AccountRegistry } from "../src/lib/accounts/registry";
-import { buildAccountMemory } from "../src/lib/memory/account-memory";
+import { loadRecentPublishedPosts } from "../src/lib/context/recent-published-posts";
 import { createProductionOperationExecutor } from "../src/lib/orchestration/production-operation-executor";
 import { runOnlineOperationOnce } from "../src/lib/orchestration/online-runner";
 import type { ProductionDraftGenerationInput, ProductionDraftGenerator } from "../src/lib/llm/production-draft-generator";
@@ -129,23 +129,18 @@ describe("production v0 operation loop", () => {
           })
         ])
       );
-      const memory = buildAccountMemory({ repo, account, capturedAt: now });
-      expect(memory.traceSummaries[0]).toMatchObject({
-        finalAction: {
-          actionType: "x_official_auto_post",
-          status: "succeeded"
-        },
-        performance: {
-          readbackStatus: "confirmed",
-          tweetId: "tweet-prod-1",
-          textMatchesCandidate: true,
-          metrics: {
-            likeCount: 12,
-            viewCount: 1200
-          }
+      const recentPublishedPosts = loadRecentPublishedPosts(repo, account.account_uuid, 1);
+      expect(recentPublishedPosts).toEqual([
+        {
+          id: "tweet-prod-1",
+          accountUuid: account.account_uuid,
+          text: naturalDraftOutput("draft-prod-auto-1").post_text,
+          publishedAt: now
         }
-      });
-      expect(memory.nextRunHints.join("\n")).toContain("compare confirmed post metrics");
+      ]);
+      expect(JSON.stringify(recentPublishedPosts)).not.toContain("likeCount");
+      const enAccount = resolveAccountRef(registry, { accountKey: "en-tech" }).account;
+      expect(loadRecentPublishedPosts(repo, enAccount.account_uuid, 1)).toEqual([]);
     } finally {
       db.close();
       await rm(dir, { recursive: true, force: true });
@@ -273,11 +268,6 @@ describe("production v0 operation loop", () => {
       expect(repo.listAuditEventsForAccount(account.account_uuid).map((event) => event.event_type)).toEqual(
         expect.arrayContaining(["x_official_auto_post_created", "x_post_readback_not_found"])
       );
-      const memory = buildAccountMemory({ repo, account, capturedAt: now });
-      expect(memory.traceSummaries[0].performance).toMatchObject({
-        readbackStatus: "not_found",
-        tweetId: "tweet-prod-1"
-      });
     } finally {
       db.close();
       await rm(dir, { recursive: true, force: true });
@@ -753,7 +743,7 @@ function fakePublicXProvider(options: { readback?: "confirmed" | "missing" | "fa
       const posts = [
         {
           id: "tweet-ai-1",
-          text: "AI operators are turning judgment into reusable workflow memory.",
+          text: "AI operators are turning judgment into reusable workflow context.",
           authorId: "author-ai-1",
           authorHandle: "ai_builder",
           createdAt: "2026-06-24T03:50:00.000Z",

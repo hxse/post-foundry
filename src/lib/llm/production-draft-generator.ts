@@ -1,11 +1,9 @@
 import type { EditorialPrompt } from "../accounts/account-prompt";
-import type { AccountMemorySnapshot } from "../memory/account-memory";
 import type { DraftRunInputPackage } from "../drafts/ai-posting-pipeline";
 
 export type ProductionDraftGenerationInput = {
   inputPackage: DraftRunInputPackage;
   prompt: EditorialPrompt;
-  memory?: AccountMemorySnapshot;
   requestedAt: string;
 };
 

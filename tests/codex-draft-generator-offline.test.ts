@@ -76,6 +76,19 @@ describe("Codex CLI draft generator", () => {
     expect(invocations[0].stdin).toContain("non-X web search");
     expect(invocations[0].stdin).toContain("账号方向：AI、open_source。");
     expect(invocations[0].stdin).toContain("public-x:tweet-ai-1");
+    expect(invocations[0].stdin).toContain("recent_published_posts");
+    expect(invocations[0].stdin).toContain("上一条已经写过 agent 工作流");
+    const removedContextKeys = [
+      ["mem", "ory"],
+      ["outcome", "_counts"],
+      ["lifetime", "_stats"],
+      ["topic", "_memory"],
+      ["recent", "_trace_hints"],
+      ["next", "_run_hints"]
+    ].map((parts) => parts.join(""));
+    for (const key of removedContextKeys) {
+      expect(invocations[0].stdin).not.toContain(key);
+    }
     expect(progress).toContainEqual({
       event: "codex_exec.start",
       fields: {
@@ -284,7 +297,7 @@ function inputPackage(accountKey: string): DraftRunInputPackage {
     },
     topic: {
       id: "topic-ai",
-      label: "AI workflow memory",
+      label: "AI workflow continuity",
       reason: "high engagement source",
       keywords: ["AI"]
     },
@@ -294,11 +307,17 @@ function inputPackage(accountKey: string): DraftRunInputPackage {
         sourceType: "public_x_post",
         provider: "twitterapi.io",
         sourceRef: "tweet:tweet-ai-1",
-        summary: "AI operators are turning judgment into reusable workflow memory.",
+        summary: "AI operators are turning judgment into reusable workflow context.",
         capturedAt: now
       }
     ],
-    recentPosts: [],
+    recentPublishedPosts: [
+      {
+        id: "tweet-recent-1",
+        text: "上一条已经写过 agent 工作流",
+        publishedAt: "2026-06-23T04:00:00.000Z"
+      }
+    ],
     guardrails: {
       externalPostTextMode: "natural_plain_text",
       structuredInternalPayloadAllowed: true,

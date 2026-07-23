@@ -6,9 +6,10 @@ import {
 } from "../accounts/registry";
 import type { EditorialPrompt } from "../accounts/account-prompt";
 import { ApiError } from "../api/errors";
+import { loadRecentPublishedPosts } from "../context/recent-published-posts";
 import { derivePublicXSearchQueriesFromPrompt } from "../context/source-queries";
 import { collectAccountPublicXSourceBatch, type PublicXSourceCollectionResult } from "../context/source-collection";
-import { buildSourceContext, recordSourceContextIngestion, type RecentPostInput, type SourceContextPackage } from "../context/source-ingestion";
+import { buildSourceContext, recordSourceContextIngestion, type SourceContextPackage } from "../context/source-ingestion";
 import type { PublicXDataProvider } from "../providers/public-x";
 import type { RuntimeRepository } from "../storage/repositories";
 import { buildTopicRadar, recordTopicRadarSelection, type TopicRadarPackage } from "../topics/topic-radar";
@@ -20,14 +21,13 @@ export type ProductionSourceCollectionExecutorInput = {
   accountKey: string;
   provider: PublicXDataProvider;
   loadPrompt: () => Promise<EditorialPrompt> | EditorialPrompt;
-  recentPosts?: RecentPostInput[];
   configSnapshotId?: string;
   maxQueries?: number;
   perQueryLimit?: number;
   candidatesLimit?: number;
   duplicateThreshold?: number;
   materialsLimit?: number;
-  recentPostsLimit?: number;
+  recentPublishedPostsLimit?: number;
 };
 
 export function createProductionSourceCollectionExecutor(input: ProductionSourceCollectionExecutorInput): OnlineOperationExecutor {
@@ -77,6 +77,7 @@ async function runProductionSourceCollection(
   if (sourceCollection.materials.length === 0) {
     return summarizeEmptyCollection(sourceCollection, configSnapshotId);
   }
+  const recentPublishedPosts = loadRecentPublishedPosts(input.repo, account.account_uuid, input.recentPublishedPostsLimit ?? 50);
 
   const topicRadar = buildTopicRadar({
     account,
@@ -84,7 +85,7 @@ async function runProductionSourceCollection(
     configSnapshotId,
     prompt: promptForSource ?? await input.loadPrompt(),
     materials: sourceCollection.materials,
-    recentPosts: input.recentPosts ?? [],
+    recentPublishedPosts,
     observedAt: context.startedAt,
     candidatesLimit: input.candidatesLimit,
     duplicateThreshold: input.duplicateThreshold
@@ -105,10 +106,10 @@ async function runProductionSourceCollection(
     account,
     topic: topicRadar.selectedTopic,
     materials: sourceCollection.materials,
-    recentPosts: input.recentPosts ?? [],
+    recentPublishedPosts,
     collectedAt: context.startedAt,
     materialsLimit: input.materialsLimit,
-    recentPostsLimit: input.recentPostsLimit
+    recentPublishedPostsLimit: input.recentPublishedPostsLimit
   });
   recordSourceContextIngestion({
     repo: input.repo,
@@ -175,7 +176,7 @@ function summarizeTopicAndContext(
       selected_topic_label: topicRadar.selectedTopic.label,
       candidate_count: topicRadar.candidates.length,
       source_context_material_count: sourceContext.materials.length,
-      recent_post_count: sourceContext.recentPosts.length,
+      recent_published_post_count: sourceContext.recentPublishedPosts.length,
       config_snapshot_id: configSnapshotId
     }
   };

@@ -39,8 +39,8 @@ describe("source adapter boundary", () => {
         sourceRef: "tweet:tweet-1",
         sourceUrl: "https://x.com/author_one/status/tweet-1",
         title: "X post by @author_one",
-        text: "AI workflow memory is becoming a useful product boundary.",
-        summary: "AI workflow memory is becoming a useful product boundary.",
+        text: "AI workflow context is becoming a useful product boundary.",
+        summary: "AI workflow context is becoming a useful product boundary.",
         capturedAt: now,
         topicTags: ["AI", "workflow"],
         authorHandle: "author_one",
@@ -270,7 +270,7 @@ describe("source adapter boundary", () => {
           id: "article-1",
           url: "https://example.com/ai-workflow",
           title: "AI workflow article",
-          summary: "一篇解释 agent workflow memory 的资料。"
+          summary: "一篇解释 agent workflow context 的资料。"
         }
       ]
     });
@@ -316,7 +316,7 @@ describe("source adapter boundary", () => {
         keywords: ["AI", "workflow"]
       },
       materials: [...manual.materials, ...web.materials],
-      recentPosts: [],
+      recentPublishedPosts: [],
       collectedAt: now
     });
     expect(context.materials.map((material) => material.id)).toEqual(["web-news:article-1", "manual-note:operator-note-1"]);
@@ -410,7 +410,7 @@ function fakePublicXProvider(): PublicXDataProvider {
         posts: [
           {
             id: "tweet-1",
-            text: "AI workflow memory is becoming a useful product boundary.",
+            text: "AI workflow context is becoming a useful product boundary.",
             authorHandle: "author_one",
             authorId: "author-1",
             createdAt: "2026-06-23T06:50:00.000Z",

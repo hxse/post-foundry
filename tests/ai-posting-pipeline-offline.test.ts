@@ -18,7 +18,7 @@ import {
   type AiPostingDraft,
   type DraftEvidenceMaterial,
   type DraftRunInputPackage,
-  type RecentAccountPost
+  type RecentPublishedPost
 } from "../src/lib/drafts/ai-posting-pipeline";
 import { evaluateAutomationPolicy } from "../src/lib/policy/automation";
 import { RuntimeRepository } from "../src/lib/storage/repositories";
@@ -46,7 +46,7 @@ describe("AI posting pipeline baseline", () => {
       promptPath: "secrets/prompts/test.md"
     });
     expect(inputPackage.materials.map((material) => material.id)).toEqual(["material-hot-post-1", "material-news-1"]);
-    expect(inputPackage.recentPosts).toHaveLength(2);
+    expect(inputPackage.recentPublishedPosts).toHaveLength(2);
     expect(serialized).not.toContain(promptText);
     expect(serialized).not.toContain("SECRET ACCOUNT PROMPT");
   });
@@ -86,7 +86,7 @@ describe("AI posting pipeline baseline", () => {
         keywords: ["前沿科技", "AI"]
       },
       materials: draftMaterials(),
-      recentPosts: []
+      recentPublishedPosts: []
     });
 
     expect(inputPackage.account.topics.include).toEqual(["前沿科技", "AI"]);
@@ -117,7 +117,7 @@ describe("AI posting pipeline baseline", () => {
     });
     const gate = evaluateDraftForPosting({
       draft,
-      recentPosts: inputPackage.recentPosts
+      recentPublishedPosts: inputPackage.recentPublishedPosts
     });
 
     expect(gate.status).toBe("ready");
@@ -143,7 +143,7 @@ describe("AI posting pipeline baseline", () => {
     });
     const gate = evaluateDraftForPosting({
       draft,
-      recentPosts: inputPackage.recentPosts
+      recentPublishedPosts: inputPackage.recentPublishedPosts
     });
 
     expect(gate.status).toBe("blocked");
@@ -160,7 +160,7 @@ describe("AI posting pipeline baseline", () => {
     });
     const stiltedGate = evaluateDraftForPosting({
       draft: stiltedDraft,
-      recentPosts: inputPackage.recentPosts
+      recentPublishedPosts: inputPackage.recentPublishedPosts
     });
     expect(stiltedGate.status).toBe("blocked");
     expect(stiltedGate.status === "blocked" ? stiltedGate.reasons.map((reason) => reason.code) : []).toContain("stilted_post_text");
@@ -176,7 +176,7 @@ describe("AI posting pipeline baseline", () => {
     });
     const debugGate = evaluateDraftForPosting({
       draft: debugDraft,
-      recentPosts: inputPackage.recentPosts
+      recentPublishedPosts: inputPackage.recentPublishedPosts
     });
     expect(debugGate.status).toBe("blocked");
     expect(debugGate.status === "blocked" ? debugGate.reasons.map((reason) => reason.code) : []).toContain("debug_post_text");
@@ -196,7 +196,7 @@ describe("AI posting pipeline baseline", () => {
     };
     const gate = evaluateDraftForPosting({
       draft,
-      recentPosts: inputPackage.recentPosts
+      recentPublishedPosts: inputPackage.recentPublishedPosts
     });
 
     expect(gate.status).toBe("ready");
@@ -227,7 +227,7 @@ describe("AI posting pipeline baseline", () => {
     };
     const gate = evaluateDraftForPosting({
       draft,
-      recentPosts: inputPackage.recentPosts
+      recentPublishedPosts: inputPackage.recentPublishedPosts
     });
 
     expect(gate.status).toBe("blocked");
@@ -256,7 +256,7 @@ describe("AI posting pipeline baseline", () => {
       });
       const gate = evaluateDraftForPosting({
         draft,
-        recentPosts: inputPackage.recentPosts
+        recentPublishedPosts: inputPackage.recentPublishedPosts
       });
 
       expect(gate.status).toBe("blocked");
@@ -277,7 +277,7 @@ describe("AI posting pipeline baseline", () => {
     });
     const gate = evaluateDraftForPosting({
       draft: duplicateDraft,
-      recentPosts: inputPackage.recentPosts
+      recentPublishedPosts: inputPackage.recentPublishedPosts
     });
 
     expect(gate.status).toBe("blocked");
@@ -290,7 +290,7 @@ describe("AI posting pipeline baseline", () => {
     const draft = naturalDraft(inputPackage);
     const gate = evaluateDraftForPosting({
       draft,
-      recentPosts: inputPackage.recentPosts
+      recentPublishedPosts: inputPackage.recentPublishedPosts
     });
 
     expect(gate.status).toBe("ready");
@@ -414,13 +414,13 @@ function buildDraftInputPackage(): {
       configSnapshotId: "snapshot-zh-tech-1",
       prompt,
       topic: {
-        id: "topic-ai-workflow-memory",
-        label: "AI workflow memory",
+        id: "topic-ai-workflow-context",
+        label: "AI workflow context",
         reason: "近期高赞帖和资料都在讨论 agent 如何把经验沉淀到工作流。",
-        keywords: ["AI", "workflow", "memory"]
+        keywords: ["AI", "workflow", "context"]
       },
       materials: draftMaterials(),
-      recentPosts: recentPosts()
+      recentPublishedPosts: recentPublishedPosts()
     })
   };
 }
@@ -464,7 +464,7 @@ function draftMaterials(): DraftEvidenceMaterial[] {
       sourceType: "public_x_post",
       provider: "twitterapi.io",
       sourceRef: "tweet:example-hot-post-1",
-      title: "High engagement post about AI workflow memory",
+      title: "High engagement post about AI workflow context",
       summary: "一条高赞帖讨论 agent 产品需要把上下文和判断沉淀到工作流。",
       capturedAt: "2026-06-23T04:45:00.000Z"
     },
@@ -472,28 +472,26 @@ function draftMaterials(): DraftEvidenceMaterial[] {
       id: "material-news-1",
       sourceType: "web_page",
       provider: "manual_fixture",
-      sourceRef: "article:workflow-memory-1",
-      sourceUrl: "https://example.com/ai-workflow-memory",
-      title: "AI workflow memory article",
+      sourceRef: "article:workflow-context-1",
+      sourceUrl: "https://example.com/ai-workflow-context",
+      title: "AI workflow context article",
       summary: "文章从产品角度解释为什么记忆和可复盘的工作流比单次生成更重要。",
       capturedAt: "2026-06-23T04:50:00.000Z"
     }
   ];
 }
 
-function recentPosts(): RecentAccountPost[] {
+function recentPublishedPosts(): RecentPublishedPost[] {
   return [
     {
       id: "recent-post-1",
       text: "AI 工具真正的价值，是把重复劳动变成可以复用的判断。",
-      postedAt: "2026-06-22T10:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-22T10:00:00.000Z",
     },
     {
       id: "recent-post-2",
       text: "很多开源项目的优势，不只是免费，而是让团队能看见工具背后的取舍。",
-      postedAt: "2026-06-22T16:00:00.000Z",
-      source: "local_ledger"
+      publishedAt: "2026-06-22T16:00:00.000Z",
     }
   ];
 }

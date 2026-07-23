@@ -9,7 +9,7 @@ import {
   type DraftEvidenceMaterial,
   type DraftEvidenceSourceType,
   type DraftRunInputPackage,
-  type RecentAccountPost
+  type RecentPublishedPost
 } from "../drafts/ai-posting-pipeline";
 import type { RuntimeRepository } from "../storage/repositories";
 
@@ -38,8 +38,8 @@ export type SourceMaterialInput = {
   engagement?: SourceEngagementMetrics;
 };
 
-export type RecentPostInput = RecentAccountPost & {
-  accountUuid?: string;
+export type RecentPublishedPostInput = RecentPublishedPost & {
+  accountUuid: string;
 };
 
 export type SourceContextPackage = {
@@ -50,17 +50,17 @@ export type SourceContextPackage = {
   collectedAt: string;
   materials: DraftEvidenceMaterial[];
   materialScores: Record<string, number>;
-  recentPosts: RecentAccountPost[];
+  recentPublishedPosts: RecentPublishedPost[];
 };
 
 export type BuildSourceContextInput = {
   account: AccountConfig;
   topic: CandidateTopic;
   materials: SourceMaterialInput[];
-  recentPosts: RecentPostInput[];
+  recentPublishedPosts: RecentPublishedPostInput[];
   collectedAt: string;
   materialsLimit?: number;
-  recentPostsLimit?: number;
+  recentPublishedPostsLimit?: number;
 };
 
 export type RecordSourceContextIngestionInput = {
@@ -75,13 +75,12 @@ export type RecordSourceContextIngestionInput = {
 };
 
 const defaultMaterialsLimit = 12;
-const defaultRecentPostsLimit = 50;
+const defaultRecentPublishedPostsLimit = 50;
 const maxSummaryLength = 320;
 const nonEmptyStringSchema = z.string().trim().min(1);
 const isoDateTimeSchema = z.string().datetime();
 const positiveIntegerSchema = z.number().int().positive();
 const evidenceSourceTypeSchema = z.enum(["public_x_post", "public_x_search", "web_page", "manual_note", "runtime_snapshot"]);
-const recentPostSourceSchema = z.enum(["local_ledger", "public_x", "manual"]);
 
 const candidateTopicSchema = z
   .object({
@@ -129,13 +128,12 @@ const sourceMaterialInputSchema = z
     }
   });
 
-const recentPostInputSchema = z
+const recentPublishedPostInputSchema = z
   .object({
     id: nonEmptyStringSchema,
-    accountUuid: z.string().uuid().optional(),
+    accountUuid: z.string().uuid(),
     text: nonEmptyStringSchema,
-    postedAt: isoDateTimeSchema,
-    source: recentPostSourceSchema
+    publishedAt: isoDateTimeSchema
   })
   .strict();
 
@@ -147,7 +145,8 @@ type ParsedSourceMaterial = Omit<z.infer<typeof sourceMaterialInputSchema>, "top
 export function buildSourceContext(input: BuildSourceContextInput): SourceContextPackage {
   const collectedAt = parseIsoDateTime(input.collectedAt, "collectedAt");
   const materialsLimit = parseOptionalPositiveInteger(input.materialsLimit, "materialsLimit") ?? defaultMaterialsLimit;
-  const recentPostsLimit = parseOptionalPositiveInteger(input.recentPostsLimit, "recentPostsLimit") ?? defaultRecentPostsLimit;
+  const recentPublishedPostsLimit =
+    parseOptionalPositiveInteger(input.recentPublishedPostsLimit, "recentPublishedPostsLimit") ?? defaultRecentPublishedPostsLimit;
   const parsedTopic = parseWithSchema(candidateTopicSchema, input.topic, "source topic is invalid");
   const topic: CandidateTopic = {
     ...parsedTopic,
@@ -160,15 +159,15 @@ export function buildSourceContext(input: BuildSourceContextInput): SourceContex
       engagement: material.engagement
     })
   );
-  const recentPosts = parseWithSchema(z.array(recentPostInputSchema), input.recentPosts, "recent account posts are invalid");
+  const recentPublishedPosts = parseWithSchema(z.array(recentPublishedPostInputSchema), input.recentPublishedPosts, "recent published posts are invalid");
   assertUnique(materials.map((material) => material.id), "source material id");
-  assertUnique(recentPosts.map((post) => post.id), "recent post id");
+  assertUnique(recentPublishedPosts.map((post) => post.id), "recent published post id");
 
   for (const material of materials) {
     assertAccountScope(material.accountUuid, input.account.account_uuid, "source material");
   }
-  for (const post of recentPosts) {
-    assertAccountScope(post.accountUuid, input.account.account_uuid, "recent post");
+  for (const post of recentPublishedPosts) {
+    assertAccountScope(post.accountUuid, input.account.account_uuid, "recent published post");
   }
 
   const relevantMaterials = materials
@@ -204,14 +203,13 @@ export function buildSourceContext(input: BuildSourceContextInput): SourceContex
     collectedAt,
     materials: relevantMaterials.map((item) => item.material),
     materialScores,
-    recentPosts: recentPosts
-      .sort((left, right) => Date.parse(right.postedAt) - Date.parse(left.postedAt) || left.id.localeCompare(right.id))
-      .slice(0, recentPostsLimit)
+    recentPublishedPosts: recentPublishedPosts
+      .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt) || left.id.localeCompare(right.id))
+      .slice(0, recentPublishedPostsLimit)
       .map((post) => ({
         id: post.id,
         text: post.text,
-        postedAt: post.postedAt,
-        source: post.source
+        publishedAt: post.publishedAt
       }))
   };
 }
@@ -237,7 +235,7 @@ export function createDraftInputPackageFromSourceContext(input: {
     prompt: input.prompt,
     topic: input.sourceContext.topic,
     materials: input.sourceContext.materials,
-    recentPosts: input.sourceContext.recentPosts
+    recentPublishedPosts: input.sourceContext.recentPublishedPosts
   });
 }
 
@@ -260,14 +258,14 @@ export function recordSourceContextIngestion(input: RecordSourceContextIngestion
         topic: sourceContext.topic,
         collected_at: sourceContext.collectedAt,
         material_ids: sourceContext.materials.map((material) => material.id),
-        recent_post_ids: sourceContext.recentPosts.map((post) => post.id)
+        recent_published_post_ids: sourceContext.recentPublishedPosts.map((post) => post.id)
       },
       output: {
         context_hash: stableHash(sourceContext),
         material_count: sourceContext.materials.length,
-        recent_post_count: sourceContext.recentPosts.length,
+        recent_published_post_count: sourceContext.recentPublishedPosts.length,
         material_scores: sourceContext.materialScores,
-        recent_post_hashes: Object.fromEntries(sourceContext.recentPosts.map((post) => [post.id, sha256(post.text)]))
+        recent_published_post_hashes: Object.fromEntries(sourceContext.recentPublishedPosts.map((post) => [post.id, sha256(post.text)]))
       }
     });
 
@@ -305,7 +303,7 @@ export function recordSourceContextIngestion(input: RecordSourceContextIngestion
         topic_id: sourceContext.topic.id,
         context_hash: stableHash(sourceContext),
         material_count: sourceContext.materials.length,
-        recent_post_count: sourceContext.recentPosts.length
+        recent_published_post_count: sourceContext.recentPublishedPosts.length
       }
     });
   });
@@ -335,13 +333,12 @@ function sanitizeSourceContext(sourceContext: SourceContextPackage): SourceConte
             .strict()
         ),
         materialScores: z.record(z.number().nonnegative()),
-        recentPosts: z.array(
+        recentPublishedPosts: z.array(
           z
             .object({
               id: nonEmptyStringSchema,
               text: nonEmptyStringSchema,
-              postedAt: isoDateTimeSchema,
-              source: recentPostSourceSchema
+              publishedAt: isoDateTimeSchema
             })
             .strict()
         )
@@ -352,7 +349,7 @@ function sanitizeSourceContext(sourceContext: SourceContextPackage): SourceConte
   );
 
   assertUnique(parsed.materials.map((material) => material.id), "source material id");
-  assertUnique(parsed.recentPosts.map((post) => post.id), "recent post id");
+  assertUnique(parsed.recentPublishedPosts.map((post) => post.id), "recent published post id");
   assertMaterialScoresMatch(parsed.materials.map((material) => material.id), parsed.materialScores);
   return {
     kind: parsed.kind,
@@ -365,7 +362,7 @@ function sanitizeSourceContext(sourceContext: SourceContextPackage): SourceConte
     collectedAt: parsed.collectedAt,
     materials: parsed.materials,
     materialScores: parsed.materialScores,
-    recentPosts: parsed.recentPosts
+    recentPublishedPosts: parsed.recentPublishedPosts
   };
 }
 

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { EditorialPrompt } from "../accounts/account-prompt";
 import type { AccountConfig, AccountConfigSnapshot } from "../accounts/registry";
 import { ApiError } from "../api/errors";
-import { buildSourceContext, createDraftInputPackageFromSourceContext, recordSourceContextIngestion, type RecentPostInput, type SourceContextPackage, type SourceMaterialInput } from "../context/source-ingestion";
+import { buildSourceContext, createDraftInputPackageFromSourceContext, recordSourceContextIngestion, type RecentPublishedPostInput, type SourceContextPackage, type SourceMaterialInput } from "../context/source-ingestion";
 import { evaluateDraftForPosting, parseAiPostingDraftOutput, recordDraftRun, type AiPostingDraft, type DraftPostingGate, type DraftRunInputPackage } from "../drafts/ai-posting-pipeline";
 import { deliverManualNotification, type ManualNotificationDeliveryResult, type TelegramNotificationSender } from "../notifications/manual-notification";
 import { evaluateAutomationPolicy, type AutomationPolicyContext, type AutomationPolicyDecision, type PostingCandidate } from "../policy/automation";
@@ -20,7 +20,7 @@ export type OfflineOrchestrationInput = {
   configSnapshotId?: string;
   prompt: EditorialPrompt;
   materials: SourceMaterialInput[];
-  recentPosts: RecentPostInput[];
+  recentPublishedPosts: RecentPublishedPostInput[];
   draftOutput: unknown;
   policyContext: AutomationPolicyContext;
   notificationSender: OfflineTelegramNotificationSender;
@@ -90,7 +90,7 @@ export async function runOfflineOrchestration(input: OfflineOrchestrationInput):
     configSnapshotId: input.configSnapshotId,
     prompt: input.prompt,
     materials: input.materials,
-    recentPosts: input.recentPosts,
+    recentPublishedPosts: input.recentPublishedPosts,
     observedAt: now
   });
   recordTopicRadarSelection({
@@ -107,7 +107,7 @@ export async function runOfflineOrchestration(input: OfflineOrchestrationInput):
     account: input.account,
     topic: topicRadar.selectedTopic,
     materials: input.materials,
-    recentPosts: input.recentPosts,
+    recentPublishedPosts: input.recentPublishedPosts,
     collectedAt: now
   });
   recordSourceContextIngestion({
@@ -145,7 +145,7 @@ export async function runOfflineOrchestration(input: OfflineOrchestrationInput):
 
   const draftGate = evaluateDraftForPosting({
     draft,
-    recentPosts: draftInput.recentPosts
+    recentPublishedPosts: draftInput.recentPublishedPosts
   });
   if (draftGate.status === "blocked") {
     recordDraftGateBlockedAction({
